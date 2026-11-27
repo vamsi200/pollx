@@ -1,4 +1,4 @@
-module pollx;
+module echo;
 
 import std::io;
 import pollx::net;
@@ -50,16 +50,15 @@ fn bool? Client.flush(&self) {
     while (self.pending > 0) {
         char[] data = self.buffer[self.offset:self.pending];
 
-        sz? result = self.stream.write(data);
+        sz? res = self.stream.write("RECEIVED: ");
+        sz? n = self.stream.write(data);
 
-        if (catch err = result) {
+        if (catch err = n) {
             if (err == io::INTERRUPTED) continue;
             if (err == io::WOULD_BLOCK) return false;
 
             return err~;
         }
-
-        sz n = result;
 
         if (n == 0) return false;
 
@@ -117,16 +116,14 @@ fn bool? Client.process(&self, Registry* registry, Token token) {
 
 fn void? accept_clients(TcpListener* listener, Registry* registry, Client[] clients) {
     while (true) {
-        TcpStream? result = listener.accept();
+        TcpStream? stream = listener.accept();
 
-        if (catch err = result) {
+        if (catch err = stream) {
             if (err == io::WOULD_BLOCK) return;
             if (err == io::INTERRUPTED) continue;
 
             return err~;
         }
-
-        TcpStream stream = result;
 
         usz index = MAX_CLIENTS;
 
@@ -167,89 +164,3 @@ fn void? accept_clients(TcpListener* listener, Registry* registry, Client[] clie
     }
 }
 
-fn int main(String[] args) {
-    LibcAllocator allocator;
-
-    Poll poll = poll_init()!!;
-    defer poll.close();
-
-    Registry* registry = poll.registry();
-
-    event::Events events = event::events_init(&allocator, 256);
-    defer events.free(&allocator);
-
-    TcpListener listener = net::tcp_bind("127.0.0.1", 8080)!!;
-
-    defer (void)listener.close();
-
-    Token listener_token = {
-        .id = LISTENER_TOKEN,
-    };
-
-    registry.register(&listener, listener_token, interest::READABLE)!!;
-
-    defer (void)registry.deregister(&listener);
-
-    Client[] clients = alloc::alloc_array(&allocator, Client, (sz)MAX_CLIENTS);
-
-    defer mem::alloc::free(&allocator, clients);
-
-    foreach (&client : clients) {
-        *client = { };
-    }
-
-    defer {
-        foreach (&client : clients) {
-            client.close(registry);
-        }
-    }
-
-    io::printn("TCP Echo Server");
-    io::printn("Listening on 127.0.0.1:8080");
-    io::printfn("Maximum connections: %d", MAX_CLIENTS);
-
-    while (true) {
-        poll.poll(&events, -1)!!;
-
-        for (usz i = 0; i < events.len(); i++) {
-            event::Event ev    = events.get(i)!!;
-            Token token = ev.token();
-
-            if (token.id == LISTENER_TOKEN) {
-                accept_clients(&listener, registry, clients)!!;
-
-                continue;
-            }
-
-            usz index = token.id - 1;
-
-            if (index >= clients.len) continue;
-
-            Client* client = &clients[index];
-
-            if (!client.active) continue;
-
-            if (ev.is_error()) {
-                io::printfn("Socket error: token=%d", token.id);
-                client.close(registry);
-                continue;
-            }
-
-            bool? alive = client.process(registry, token);
-
-            if (catch err = alive) {
-                io::printfn("Connection error: token=%d error=%s", token.id, err);
-
-                client.close(registry);
-                continue;
-            }
-
-            if (!alive) {
-                io::printfn("Disconnected: token=%d", token.id);
-
-                client.close(registry);
-            }
-        }
-    }
-
-}

@@ -16,7 +16,7 @@ struct Waker {
     int fd;
 }
 
-fn Waker? waker_init(Selector* selector, Token token) {
+fn Waker? init(Selector* selector, Token token) {
     int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 
     if (fd == -1) {

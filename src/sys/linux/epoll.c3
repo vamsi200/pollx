@@ -16,7 +16,7 @@ usz next_id @private = 1;
 
 struct Selector {
     usz id;
-    int poll_fd;
+    int poll_fd; // actual epoll instance to Linux
 }
 
 struct Events {
@@ -25,11 +25,10 @@ struct Events {
 }
 
 fn Selector? new() {
+    // create a new epoll instance
     int ep = linux::epoll_create1(O_CLOEXEC);
 
-    if (ep == -1) {
-        return EPOLL_CREATE_FAILED~;
-    }
+    if (ep == -1) return EPOLL_CREATE_FAILED~;
 
     return {
         .id = atomic::fetch_add(&next_id, (usz)1, RELAXED),

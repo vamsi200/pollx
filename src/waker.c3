@@ -7,9 +7,9 @@ struct Waker {
     sys::Waker inner;
 }
 
-fn Waker? waker_init(Registry* registry, Token token) {
+fn Waker? init(Registry* registry, Token token) {
     return {
-        .inner = sys::waker_init(&registry.selector, token)!,
+        .inner = sys::init(&registry.selector, token)!,
     };
 }
 

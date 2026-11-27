@@ -8,7 +8,7 @@ struct Events {
     sys::Events inner;
 }
 
-fn Events events_init(Allocator allocator, usz capacity) {
+fn Events init(Allocator allocator, usz capacity) {
     return {
         .inner = sys::events_init(allocator, capacity),
     };

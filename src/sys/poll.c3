@@ -13,6 +13,9 @@ struct Registry {
     sys::Selector selector;
 }
 
+<*
+Creates a new epoll instance
+*>
 fn Poll? poll_init() {
     return {
         .reg = {
@@ -38,19 +41,13 @@ fn void? Registry.register(
     Source source,
     Token token,
     Interest interests
-) {
-    source.register((void*)self, token, interests)!;
-}
+) => source.register((void*)self, token, interests)!;
 
 fn void? Registry.reregister(
     &self,
     Source source,
     Token token,
     Interest interests
-) {
-    source.reregister((void*)self, token, interests)!;
-}
+) => source.reregister((void*)self, token, interests)!;
 
-fn void? Registry.deregister(&self, Source source) {
-    source.deregister((void*)self)!;
-}
+fn void? Registry.deregister(&self, Source source) => source.deregister((void*)self)!;
