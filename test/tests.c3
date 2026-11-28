@@ -3,13 +3,17 @@ module pollx::tests;
 import std::io;
 import std::net;
 import std::net::os;
-import pollx;
+import std::os::posix;
+import pollx::poll;
 import pollx::event;
+import pollx::events;
+import pollx::waker;
 import pollx::net;
 import pollx::unix;
-import token;
-import interest;
-import std::os::posix;
+import pollx::token;
+import pollx::interest;
+import pollx::sys::raw_event;
+import pollx::sys::unix_socket;
 
 const long TEST_TIMEOUT  = 1_000_000_000;
 const long SHORT_TIMEOUT = 10_000_000;
@@ -34,7 +38,7 @@ macro void @tracker(; @body(alloc)) {
     };
 }
 
-fn bool has_readable(event::Events* events, Token token) {
+fn bool has_readable(events::Events* events, Token token) {
     for (usz i = 0; i < events.len(); i++) {
         event::Event ev = events.get(i)!!;
 
@@ -46,7 +50,7 @@ fn bool has_readable(event::Events* events, Token token) {
     return false;
 }
 
-fn bool has_writable(event::Events* events, Token token) {
+fn bool has_writable(events::Events* events, Token token) {
     for (usz i = 0; i < events.len(); i++) {
         event::Event ev = events.get(i)!!;
 
@@ -66,7 +70,7 @@ fn void assert_bytes(char[] actual, char[] expected) {
     }
 }
 
-fn bool wait_readable(pollx::Poll* poll, event::Events* events, Token token) {
+fn bool wait_readable(poll::Poll* poll, events::Events* events, Token token) {
     for (int i = 0; i < MAX_RETRIES; i++) {
         poll.poll(events, TEST_TIMEOUT)!!;
 
@@ -78,7 +82,7 @@ fn bool wait_readable(pollx::Poll* poll, event::Events* events, Token token) {
     return false;
 }
 
-fn bool wait_writable(pollx::Poll* poll, event::Events* events, Token token) {
+fn bool wait_writable(poll::Poll* poll, events::Events* events, Token token) {
     for (int i = 0; i < MAX_RETRIES; i++) {
         poll.poll(events, TEST_TIMEOUT)!!;
 
@@ -91,10 +95,10 @@ fn bool wait_writable(pollx::Poll* poll, event::Events* events, Token token) {
 }
 
 // TCP
-fn net::TcpStream[2] tcp_test_pair(pollx::Poll* poll, event::Events* events) {
-    pollx::Registry* registry = poll.registry();
+fn tcp::TcpStream[2] tcp_test_pair(poll::Poll* poll, events::Events* events) {
+    poll::Registry* registry = poll.registry();
 
-    net::TcpListener listener = net::tcp_bind("127.0.0.1", 0)!!;
+    tcp::TcpListener listener = tcp::bind("127.0.0.1", 0)!!;
     assert_fd_flags(listener.fd());
     defer (void)listener.close();
 
@@ -105,7 +109,7 @@ fn net::TcpStream[2] tcp_test_pair(pollx::Poll* poll, event::Events* events) {
 
     defer (void)registry.deregister(&listener);
 
-    net::TcpStream client = net::tcp_connect("127.0.0.1", listener.local_port()!!)!!;
+    tcp::TcpStream client = pollx::net::tcp::connect("127.0.0.1", listener.local_port()!!)!!;
     assert_fd_flags(client.fd());
 
     registry.register(&client, client_token, interest::WRITABLE)!!;
@@ -113,7 +117,7 @@ fn net::TcpStream[2] tcp_test_pair(pollx::Poll* poll, event::Events* events) {
     bool accepted;
     bool connected;
 
-    net::TcpStream server;
+    tcp::TcpStream server;
 
     for (int i = 0; i < MAX_RETRIES; i++) {
         poll.poll(events, TEST_TIMEOUT)!!;
@@ -141,9 +145,9 @@ fn net::TcpStream[2] tcp_test_pair(pollx::Poll* poll, event::Events* events) {
 }
 
 fn void tcp_read_exact(
-    pollx::Poll* poll,
-    event::Events* events,
-    net::TcpStream* stream,
+    poll::Poll* poll,
+    events::Events* events,
+    tcp::TcpStream* stream,
     Token token,
     char[] buffer
 ) {
@@ -173,19 +177,19 @@ fn void tcp_read_exact(
 // Registry and selector association
 fn void test_registration_lifecycle() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Poll other = pollx::poll_init()!!;
+        poll::Poll other = poll::init()!!;
         defer other.close();
 
-        pollx::Registry* registry       = poll.registry();
-        pollx::Registry* other_registry = other.registry();
+        poll::Registry* registry       = poll.registry();
+        poll::Registry* other_registry = other.registry();
 
-        event::Events events = event::init(alloc, 16);
+        events::Events events = events::init(alloc, 16);
         defer events.free(alloc);
 
-        net::UnixStream[2] streams = net::unix_stream_pair()!!;
+        unix_stream::UnixStream[2] streams = unix_stream::pair()!!;
 
         defer (void)streams[0].close();
         defer (void)streams[1].close();
@@ -312,15 +316,15 @@ fn void test_registration_lifecycle() @test {
 // TCP
 fn void test_tcp_round_trip() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        event::Events events = event::init(alloc, 128);
+        events::Events events = events::init(alloc, 128);
         defer events.free(alloc);
 
-        net::TcpStream[2] streams = tcp_test_pair(&poll, &events);
+        tcp::TcpStream[2] streams = tcp_test_pair(&poll, &events);
 
         defer (void)streams[0].close();
         defer (void)streams[1].close();
@@ -382,15 +386,15 @@ fn void test_tcp_round_trip() @test {
 
 fn void test_tcp_backpressure() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        event::Events events = event::init(alloc, 128);
+        events::Events events = events::init(alloc, 128);
         defer events.free(alloc);
 
-        net::TcpStream[2] streams = tcp_test_pair(&poll, &events);
+        tcp::TcpStream[2] streams = tcp_test_pair(&poll, &events);
 
         defer (void)streams[0].close();
         defer (void)streams[1].close();
@@ -479,12 +483,12 @@ fn void test_tcp_backpressure() @test {
 }
 
 fn sz udp_recv_wait(
-    pollx::Poll* poll,
-    event::Events* events,
-    net::UdpSocket* socket,
+    poll::Poll* poll,
+    events::Events* events,
+    pollx::net::udp::UdpSocket* socket,
     Token token,
     char[] buffer,
-    net::DatagramAddress* sender
+    udp::DatagramAddress* sender
 ) {
     for (int i = 0; i < MAX_RETRIES; i++) {
         sz? result = socket.recv_from(buffer, sender);
@@ -507,18 +511,18 @@ fn sz udp_recv_wait(
 // UDP
 fn void check_udp_round_trip(String host, AIFamily family, Socklen_t address_len) {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        event::Events events = event::init(alloc, 128);
+        events::Events events = events::init(alloc, 128);
         defer events.free(alloc);
 
-        net::UdpSocket server = net::udp_bind(host, 0)!!;
+        pollx::net::udp::UdpSocket server = udp::bind(host, 0)!!;
         defer (void)server.close();
 
-        net::UdpSocket client = net::udp_bind(host, 0)!!;
+        pollx::net::udp::UdpSocket client = udp::bind(host, 0)!!;
         defer (void)client.close();
 
         Token server_token = { .id = 1 };
@@ -530,7 +534,7 @@ fn void check_udp_round_trip(String host, AIFamily family, Socklen_t address_len
         defer (void)registry.deregister(&server);
         defer (void)registry.deregister(&client);
 
-        AddrInfo* ai = net::addrinfo(host, server.local_port()!!, family, os::SOCK_DGRAM)!!;
+        AddrInfo* ai = std::net::addrinfo(host, server.local_port()!!, family, os::SOCK_DGRAM)!!;
 
         defer os::freeaddrinfo(ai);
 
@@ -538,7 +542,7 @@ fn void check_udp_round_trip(String host, AIFamily family, Socklen_t address_len
         assert(client.peer_port()!! == server.local_port()!!);
 
         char[128] buffer;
-        net::DatagramAddress sender;
+        udp::DatagramAddress sender;
 
         // Empty socket must return WOULD_BLOCK.
         bool would_block;
@@ -575,7 +579,7 @@ fn void check_udp_round_trip(String host, AIFamily family, Socklen_t address_len
         // Verify that the receive queue is drained.
         would_block = false;
 
-        net::DatagramAddress unused;
+        udp::DatagramAddress unused;
 
         if (catch err = server.recv_from(buffer[..], &unused)) {
             would_block = err == io::WOULD_BLOCK;
@@ -609,7 +613,8 @@ fn void test_udp_round_trip() @test {
     check_udp_round_trip("127.0.0.1", os::AF_INET, 16);
 }
 
-//NOTE: Requires IPv6 loopback to be enabled.
+// NOTE: Requires IPv6 loopback to be enabled.
+
 fn void test_udp_ipv6_round_trip() @test {
     check_udp_round_trip("::1", os::AF_INET6, 28);
 }
@@ -617,19 +622,19 @@ fn void test_udp_ipv6_round_trip() @test {
 // Unix domain sockets
 fn void test_unix_stream() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        event::Events events = event::init(alloc, 128);
+        events::Events events = events::init(alloc, 128);
         defer events.free(alloc);
 
         // Reject empty filesystem paths.
 
         bool invalid;
 
-        if (catch net::unix_address("")) {
+        if (catch unix_address::from_path("")) {
             invalid = true;
         }
 
@@ -645,7 +650,7 @@ fn void test_unix_stream() @test {
 
         invalid = false;
 
-        if (catch net::unix_address((String)long_path[..])) {
+        if (catch unix_address::from_path((String)long_path[..])) {
             invalid = true;
         }
 
@@ -655,7 +660,7 @@ fn void test_unix_stream() @test {
 
         invalid = false;
 
-        if (catch net::unix_address("pollx\0test")) {
+        if (catch unix_address::from_path("pollx\0test")) {
             invalid = true;
         }
 
@@ -663,9 +668,9 @@ fn void test_unix_stream() @test {
 
         // Abstract addresses require no filesystem cleanup.
 
-        net::UnixAddress address = net::unix_abstract_address("pollx-test-stream")!!;
+        unix_address::UnixAddress address = unix_address::from_abstract("pollx-test-stream")!!;
 
-        net::UnixListener listener = net::unix_listen_at(address)!!;
+        unix_listener::UnixListener listener = unix_listener::bind_at(address)!!;
         assert_fd_flags(listener.fd());
         defer (void)listener.close();
 
@@ -688,14 +693,14 @@ fn void test_unix_stream() @test {
 
         assert(would_block);
 
-        net::UnixStream client = net::unix_stream_connect_at(address)!!;
+        unix_stream::UnixStream client = unix_stream::connect_at(address)!!;
         assert_fd_flags(client.fd());
 
         defer (void)client.close();
 
         assert(wait_readable(&poll, &events, listener_token));
 
-        net::UnixStream server = listener.accept()!!;
+        unix_stream::UnixStream server = listener.accept()!!;
         assert_fd_flags(server.fd());
         defer (void)server.close();
 
@@ -744,20 +749,20 @@ fn void test_unix_stream() @test {
 
 fn void test_unix_socket_pairs() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        event::Events events = event::init(alloc, 128);
+        events::Events events = events::init(alloc, 128);
         defer events.free(alloc);
 
-        net::UnixStream[2] streams = net::unix_stream_pair()!!;
+        unix_stream::UnixStream[2] streams = unix_stream::pair()!!;
 
         defer (void)streams[0].close();
         defer (void)streams[1].close();
 
-        net::UnixDatagram[2] datagrams = net::unix_datagram_pair()!!;
+        unix_datagram::UnixDatagram[2] datagrams = unix_datagram::pair()!!;
 
         defer (void)datagrams[0].close();
         defer (void)datagrams[1].close();
@@ -841,17 +846,17 @@ fn void test_unix_socket_pairs() @test {
 // Waker
 fn void test_waker() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        event::Events events = event::init(alloc, 128);
+        events::Events events = events::init(alloc, 128);
         defer events.free(alloc);
 
         Token token = { .id = 42 };
 
-        pollx::Waker waker = pollx::init(registry, token)!!;
+        waker::Waker waker = waker::init(registry, token)!!;
         defer (void)waker.close();
 
         // No wakeup requested.
@@ -917,15 +922,15 @@ fn void test_waker() @test {
 // SourceFd
 fn void test_sourcefd() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        event::Events events = event::init(alloc, 128);
+        events::Events events = events::init(alloc, 128);
         defer events.free(alloc);
 
-        net::UnixStream[2] streams = net::unix_stream_pair()!!;
+        unix_stream::UnixStream[2] streams = unix_stream::pair()!!;
 
         defer (void)streams[0].close();
         defer (void)streams[1].close();
@@ -995,13 +1000,13 @@ fn void test_sourcefd() @test {
 
 fn void test_socket_close_idempotency() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        event::Events events = event::init(alloc, 16);
+        events::Events events = events::init(alloc, 16);
         defer events.free(alloc);
 
-        net::TcpStream[2] tcp = tcp_test_pair(&poll, &events);
+        tcp::TcpStream[2] tcp = tcp_test_pair(&poll, &events);
         foreach (&stream : tcp) {
             stream.close()!!;
             assert(stream.fd() == -1);
@@ -1009,21 +1014,21 @@ fn void test_socket_close_idempotency() @test {
         }
     };
 
-    net::TcpListener listener = net::tcp_bind("127.0.0.1", 0)!!;
+    tcp::TcpListener listener = tcp::bind("127.0.0.1", 0)!!;
 
     assert(listener.fd() >= 0);
     listener.close()!!;
     assert(listener.fd() == -1);
     listener.close()!!;
 
-    net::UdpSocket udp = net::udp_bind("127.0.0.1", 0)!!;
+    pollx::net::udp::UdpSocket udp = udp::bind("127.0.0.1", 0)!!;
 
     assert_fd_flags(udp.fd());
     udp.close()!!;
     assert(udp.fd() == -1);
     udp.close()!!;
 
-    net::UnixStream[2] streams = net::unix_stream_pair()!!;
+    unix_stream::UnixStream[2] streams = unix_stream::pair()!!;
 
     foreach (&stream : streams) {
         assert_fd_flags(stream.fd());
@@ -1032,7 +1037,7 @@ fn void test_socket_close_idempotency() @test {
         stream.close()!!;
     }
 
-    net::UnixDatagram[2] datagrams = net::unix_datagram_pair()!!;
+    unix_datagram::UnixDatagram[2] datagrams = unix_datagram::pair()!!;
 
     foreach (&datagram : datagrams) {
         assert_fd_flags(datagram.fd());
@@ -1041,9 +1046,9 @@ fn void test_socket_close_idempotency() @test {
         datagram.close()!!;
     }
 
-    net::UnixAddress address = net::unix_abstract_address("pollx-test-close")!!;
+    unix_address::UnixAddress address = unix_address::from_abstract("pollx-test-close")!!;
 
-    net::UnixListener unix_listener = net::unix_listen_at(address)!!;
+    unix_listener::UnixListener unix_listener = unix_listener::bind_at(address)!!;
 
     assert(unix_listener.fd() >= 0);
     unix_listener.close()!!;
@@ -1071,29 +1076,29 @@ fn void test_fd_lifecycle_leaks() @test {
     usz before = count_open_fds();
 
     for (int i = 0; i < FAILURE_ITERATIONS; i++) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
         Token token = { .id = 42 };
 
-        pollx::Waker waker = pollx::init(poll.registry(), token)!!;
+        waker::Waker waker = waker::init(poll.registry(), token)!!;
 
         defer (void)waker.close();
 
-        net::TcpListener listener = net::tcp_bind("127.0.0.1", 0)!!;
+        tcp::TcpListener listener = tcp::bind("127.0.0.1", 0)!!;
 
         defer (void)listener.close();
 
-        net::UdpSocket udp = net::udp_bind("127.0.0.1", 0)!!;
+        pollx::net::udp::UdpSocket udp = udp::bind("127.0.0.1", 0)!!;
 
         defer (void)udp.close();
 
-        net::UnixStream[2] streams = net::unix_stream_pair()!!;
+        unix_stream::UnixStream[2] streams = unix_stream::pair()!!;
 
         defer (void)streams[0].close();
         defer (void)streams[1].close();
 
-        net::UnixDatagram[2] datagrams = net::unix_datagram_pair()!!;
+        unix_datagram::UnixDatagram[2] datagrams = unix_datagram::pair()!!;
 
         defer (void)datagrams[0].close();
         defer (void)datagrams[1].close();
@@ -1105,7 +1110,7 @@ fn void test_fd_lifecycle_leaks() @test {
 }
 
 fn void test_tcp_bind_failure_cleanup() @test {
-    net::TcpListener listener = net::tcp_bind("127.0.0.1", 0)!!;
+    tcp::TcpListener listener = tcp::bind("127.0.0.1", 0)!!;
 
     defer (void)listener.close();
 
@@ -1114,7 +1119,7 @@ fn void test_tcp_bind_failure_cleanup() @test {
     usz before = count_open_fds();
 
     for (int i = 0; i < FAILURE_ITERATIONS; i++) {
-        net::TcpListener? duplicate = net::tcp_bind("127.0.0.1", port);
+        tcp::TcpListener? duplicate = tcp::bind("127.0.0.1", port);
 
         if (catch duplicate) continue;
 
@@ -1130,7 +1135,7 @@ fn void test_tcp_bind_failure_cleanup() @test {
 }
 
 fn void test_udp_bind_failure_cleanup() @test {
-    net::UdpSocket socket = net::udp_bind("127.0.0.1", 0)!!;
+    pollx::net::udp::UdpSocket socket = udp::bind("127.0.0.1", 0)!!;
 
     defer (void)socket.close();
 
@@ -1139,7 +1144,7 @@ fn void test_udp_bind_failure_cleanup() @test {
     usz before = count_open_fds();
 
     for (int i = 0; i < FAILURE_ITERATIONS; i++) {
-        net::UdpSocket? duplicate = net::udp_bind("127.0.0.1", port);
+        pollx::net::udp::UdpSocket? duplicate = udp::bind("127.0.0.1", port);
 
         if (catch duplicate) {
             continue;
@@ -1156,16 +1161,16 @@ fn void test_udp_bind_failure_cleanup() @test {
 }
 
 fn void test_unix_bind_failure_cleanup() @test {
-    net::UnixAddress address = net::unix_abstract_address("pollx-test-bind-failure")!!;
+    unix_address::UnixAddress address = unix_address::from_abstract("pollx-test-bind-failure")!!;
 
-    net::UnixListener listener = net::unix_listen_at(address)!!;
+    unix_listener::UnixListener listener = unix_listener::bind_at(address)!!;
 
     defer (void)listener.close();
 
     usz before = count_open_fds();
 
     for (int i = 0; i < FAILURE_ITERATIONS; i++) {
-        net::UnixListener? duplicate = net::unix_listen_at(address);
+        unix_listener::UnixListener? duplicate = unix_listener::bind_at(address);
 
         if (catch duplicate) {
             continue;
@@ -1180,16 +1185,18 @@ fn void test_unix_bind_failure_cleanup() @test {
 }
 
 fn void test_unix_datagram_bind_failure_cleanup() @test {
-    net::UnixAddress address = net::unix_abstract_address("pollx-test-dgram-bind-failure")!!;
+    unix_address::UnixAddress address = unix_address::from_abstract(
+        "pollx-test-dgram-bind-failure"
+    )!!;
 
-    net::UnixDatagram socket = net::unix_datagram_bind_at(address)!!;
+    unix_datagram::UnixDatagram socket = unix_datagram::bind_at(address)!!;
 
     defer (void)socket.close();
 
     usz before = count_open_fds();
 
     for (int i = 0; i < FAILURE_ITERATIONS; i++) {
-        net::UnixDatagram? duplicate = net::unix_datagram_bind_at(address);
+        unix_datagram::UnixDatagram? duplicate = unix_datagram::bind_at(address);
 
         if (catch duplicate) {
             continue;
@@ -1204,12 +1211,14 @@ fn void test_unix_datagram_bind_failure_cleanup() @test {
 }
 
 fn void test_unix_connect_failure_cleanup() @test {
-    net::UnixAddress address = net::unix_abstract_address("pollx-test-nonexistent-listener")!!;
+    unix_address::UnixAddress address = unix_address::from_abstract(
+        "pollx-test-nonexistent-listener"
+    )!!;
 
     usz before = count_open_fds();
 
     for (int i = 0; i < FAILURE_ITERATIONS; i++) {
-        net::UnixStream? stream = net::unix_stream_connect_at(address);
+        unix_stream::UnixStream? stream = unix_stream::connect_at(address);
 
         if (catch stream) {
             continue;
@@ -1228,29 +1237,29 @@ fn void test_tcp_connection_refused() @test {
         usz before = count_open_fds();
 
         {
-            pollx::Poll poll = pollx::poll_init()!!;
+            poll::Poll poll = poll::init()!!;
             defer poll.close();
 
-            pollx::Registry* registry = poll.registry();
+            poll::Registry* registry = poll.registry();
 
-            event::Events events = event::init(alloc, 16);
+            events::Events events = events::init(alloc, 16);
             defer events.free(alloc);
 
             // Reserve a local TCP port, then release it.
 
-            net::TcpListener listener = net::tcp_bind("127.0.0.1", 0)!!;
+            tcp::TcpListener listener = tcp::bind("127.0.0.1", 0)!!;
 
             ushort port = listener.local_port()!!;
 
             listener.close()!!;
 
-            net::TcpStream? pending = net::tcp_connect("127.0.0.1", port);
+            tcp::TcpStream? pending = pollx::net::tcp::connect("127.0.0.1", port);
 
             if (catch pending) {
                 // Immediate connection failure is also possible.
                 // No descriptor should escape the constructor.
             } else {
-                net::TcpStream stream = pending;
+                tcp::TcpStream stream = pending;
 
                 defer (void)stream.close();
 
@@ -1278,13 +1287,12 @@ fn void test_tcp_connection_refused() @test {
     };
 }
 
-
 fn void test_invalid_sourcefd_registration() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
         unix::SourceFd source = {
             .fd = -1,
@@ -1306,7 +1314,7 @@ fn void test_invalid_sourcefd_registration() @test {
 
         assert(count_open_fds() == before);
 
-        net::UnixStream[2] streams = net::unix_stream_pair()!!;
+        unix_stream::UnixStream[2] streams = unix_stream::pair()!!;
         defer (void)streams[0].close();
         defer (void)streams[1].close();
 
@@ -1320,15 +1328,15 @@ const int CAPACITY_TEST_SOURCES = 16;
 
 fn void check_events_capacity(usz capacity) {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        event::Events events = event::init(alloc, capacity);
+        events::Events events = events::init(alloc, capacity);
         defer events.free(alloc);
 
-        net::UnixDatagram[2][CAPACITY_TEST_SOURCES] pairs;
+        unix_datagram::UnixDatagram[2][CAPACITY_TEST_SOURCES] pairs;
 
         bool[CAPACITY_TEST_SOURCES] seen;
 
@@ -1342,7 +1350,7 @@ fn void check_events_capacity(usz capacity) {
         }
 
         for (int i = 0; i < CAPACITY_TEST_SOURCES; i++) {
-            pairs[i] = net::unix_datagram_pair()!!;
+            pairs[i] = unix_datagram::pair()!!;
             created++;
 
             Token token = { .id = (ulong)i + 1 };
@@ -1401,23 +1409,23 @@ fn void test_events_capacity_overflow() @test {
 
 fn void test_udp_peek() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        event::Events events = event::init(alloc, 16);
+        events::Events events = events::init(alloc, 16);
         defer events.free(alloc);
 
-        net::UdpSocket server = net::udp_bind("127.0.0.1", 0)!!;
+        pollx::net::udp::UdpSocket server = udp::bind("127.0.0.1", 0)!!;
 
         defer (void)server.close();
 
-        net::UdpSocket client = net::udp_bind("127.0.0.1", 0)!!;
+        pollx::net::udp::UdpSocket client = udp::bind("127.0.0.1", 0)!!;
 
         defer (void)client.close();
 
-        AddrInfo* ai = net::addrinfo(
+        AddrInfo* ai = std::net::addrinfo(
             "127.0.0.1",
             server.local_port()!!,
             os::AF_INET,
@@ -1435,7 +1443,7 @@ fn void test_udp_peek() @test {
         defer (void)registry.deregister(&server);
 
         char[128] buffer;
-        net::DatagramAddress sender;
+        udp::DatagramAddress sender;
 
         bool would_block;
 
@@ -1507,15 +1515,15 @@ fn void test_udp_peek() @test {
 
 fn void test_close_registered_source() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        event::Events events = event::init(alloc, 16);
+        events::Events events = events::init(alloc, 16);
         defer events.free(alloc);
 
-        net::UnixStream[2] streams = net::unix_stream_pair()!!;
+        unix_stream::UnixStream[2] streams = unix_stream::pair()!!;
 
         defer (void)streams[1].close();
 
@@ -1530,7 +1538,7 @@ fn void test_close_registered_source() @test {
 
         assert(streams[0].fd() == -1);
 
-        net::UnixStream[2] replacement = net::unix_stream_pair()!!;
+        unix_stream::UnixStream[2] replacement = unix_stream::pair()!!;
 
         defer (void)replacement[0].close();
         defer (void)replacement[1].close();
@@ -1571,21 +1579,20 @@ fn void test_close_registered_source() @test {
 // ABI
 
 fn void test_native_abi() @test {
-    $assert(sys::Event::size == 12);
-    $assert(sys::Event::alignment == 1);
+    $assert(raw_event::RawEvent::size == 12);
+    $assert(raw_event::RawEvent::alignment == 1);
 
-    sys::Event ev;
+    raw_event::RawEvent ev;
 
     usz base = (usz)&ev;
 
     assert((usz)&ev.events - base == 0);
     assert((usz)&ev.data - base == 4);
 
+    $assert(unix_socket::UnixSockAddr::size == 110);
+    $assert(unix_socket::UnixSockAddr::alignment == 2);
 
-    $assert(sys::UnixSockAddr::size == 110);
-    $assert(sys::UnixSockAddr::alignment == 2);
-
-    sys::UnixSockAddr unix_addr;
+    unix_socket::UnixSockAddr unix_addr;
 
     base = (usz)&unix_addr;
 
@@ -1593,13 +1600,12 @@ fn void test_native_abi() @test {
     assert((usz)&unix_addr.path - base == 2);
     assert(unix_addr.path.len == 108);
 
-
     $assert(ulong[16]::size == 128);
     $assert(ulong[16]::alignment == 8);
     $assert(Socklen_t::size == 4);
     $assert(Socklen_t::alignment == 4);
 
-    net::DatagramAddress addr;
+    udp::DatagramAddress addr;
 
     base = (usz)&addr;
 
@@ -1610,13 +1616,12 @@ fn void test_native_abi() @test {
     assert((usz)addr.ptr() == (usz)&addr.storage);
 }
 
-
 // Unix address construction
 
 fn void test_unix_filesystem_address_layout() @test {
     String path = "/tmp/pollx.sock";
 
-    net::UnixAddress address = net::unix_address(path)!!;
+    unix_address::UnixAddress address = unix_address::from_path(path)!!;
 
     assert(address.inner.addr.family == (ushort)os::AF_UNIX);
 
@@ -1630,11 +1635,11 @@ fn void test_unix_filesystem_address_layout() @test {
     foreach (&ch : max_path) {
         *ch = 'a';
     }
-    address = net::unix_address((String)max_path[0:107])!!;
+    address = unix_address::from_path((String)max_path[0:107])!!;
     assert(address.inner.len == 110);
     assert(address.inner.addr.path[107] == 0);
     bool rejected;
-    if (catch net::unix_address((String)max_path[..])) {
+    if (catch unix_address::from_path((String)max_path[..])) {
         rejected = true;
     }
     assert(rejected);
@@ -1643,7 +1648,7 @@ fn void test_unix_filesystem_address_layout() @test {
 fn void test_unix_abstract_address_layout() @test {
     char[] name = "pollx-test";
 
-    net::UnixAddress address = net::unix_abstract_address(name)!!;
+    unix_address::UnixAddress address = unix_address::from_abstract(name)!!;
 
     assert(address.inner.addr.family == (ushort)os::AF_UNIX);
 
@@ -1656,11 +1661,11 @@ fn void test_unix_abstract_address_layout() @test {
     foreach (&ch : max_name) {
         *ch = 'a';
     }
-    address = net::unix_abstract_address(max_name[0:107])!!;
+    address = unix_address::from_abstract(max_name[0:107])!!;
     assert(address.inner.len == 110);
     assert(address.inner.addr.path[107] == 'a');
     bool rejected;
-    if (catch net::unix_abstract_address(max_name[..])) {
+    if (catch unix_address::from_abstract(max_name[..])) {
         rejected = true;
     }
     assert(rejected);
@@ -1670,29 +1675,33 @@ fn void test_unix_abstract_address_layout() @test {
 
 fn void test_unix_abstract_address_identity() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        event::Events events = event::init(alloc, 16);
+        events::Events events = events::init(alloc, 16);
         defer events.free(alloc);
 
-        net::UnixAddress first_address = net::unix_abstract_address("pollx-test-identity")!!;
+        unix_address::UnixAddress first_address = unix_address::from_abstract(
+            "pollx-test-identity"
+        )!!;
 
-        net::UnixAddress second_address = net::unix_abstract_address("pollx-test-identity\0")!!;
+        unix_address::UnixAddress second_address = unix_address::from_abstract(
+            "pollx-test-identity\0"
+        )!!;
 
         // A trailing NUL is part of an abstract name.
 
         assert(second_address.inner.len == first_address.inner.len + 1);
 
-        net::UnixDatagram first = net::unix_datagram_bind_at(first_address)!!;
+        unix_datagram::UnixDatagram first = unix_datagram::bind_at(first_address)!!;
 
         defer (void)first.close();
 
         // These addresses must be considered distinct.
 
-        net::UnixDatagram second = net::unix_datagram_bind_at(second_address)!!;
+        unix_datagram::UnixDatagram second = unix_datagram::bind_at(second_address)!!;
 
         defer (void)second.close();
 
@@ -1709,7 +1718,7 @@ fn void test_unix_abstract_address_identity() @test {
         defer (void)registry.deregister(&second);
 
         char[32] buffer;
-        net::UnixAddress sender;
+        unix_address::UnixAddress sender;
 
         // Send to the first address.
 
@@ -1742,25 +1751,24 @@ fn void test_unix_abstract_address_identity() @test {
     };
 }
 
-
 // IPv4 address construction
 
 fn void test_ipv4_address_construction() @test {
-    net::SocketAddress address = net::ipv4_address("127.0.0.1", 8080)!!;
+    pollx::net::address::SocketAddress address = pollx::net::address::ipv4("127.0.0.1", 8080)!!;
 
     assert(address.port == 8080);
     assert(address.scope_id == 0);
 
     // Unspecified address and ephemeral port.
 
-    address = net::ipv4_address("0.0.0.0", 0)!!;
+    address = pollx::net::address::ipv4("0.0.0.0", 0)!!;
 
     assert(address.port == 0);
     assert(address.scope_id == 0);
 
     // Maximum port and broadcast address.
 
-    address = net::ipv4_address("255.255.255.255", 65535)!!;
+    address = pollx::net::address::ipv4("255.255.255.255", 65535)!!;
 
     assert(address.port == 65535);
     assert(address.scope_id == 0);
@@ -1769,7 +1777,7 @@ fn void test_ipv4_address_construction() @test {
 
     bool failed;
 
-    if (catch net::ipv4_address("256.0.0.1", 8080)) {
+    if (catch pollx::net::address::ipv4("256.0.0.1", 8080)) {
         failed = true;
     }
 
@@ -1779,7 +1787,7 @@ fn void test_ipv4_address_construction() @test {
 
     failed = false;
 
-    if (catch net::ipv4_address("::1", 8080)) {
+    if (catch pollx::net::address::ipv4("::1", 8080)) {
         failed = true;
     }
 
@@ -1789,7 +1797,7 @@ fn void test_ipv4_address_construction() @test {
 
     failed = false;
 
-    if (catch net::ipv4_address("", 8080)) {
+    if (catch pollx::net::address::ipv4("", 8080)) {
         failed = true;
     }
 
@@ -1799,13 +1807,12 @@ fn void test_ipv4_address_construction() @test {
 
     failed = false;
 
-    if (catch net::ipv4_address("127.0.0.invalid", 8080)) {
+    if (catch pollx::net::address::ipv4("127.0.0.invalid", 8080)) {
         failed = true;
     }
 
     assert(failed);
 }
-
 
 // Linux test-only bindings
 
@@ -1845,6 +1852,7 @@ extern fn char* test_mkdtemp(char* path) @cname("mkdtemp");
 extern fn int test_rmdir(ZString path) @cname("rmdir");
 
 extern fn int test_dup2(int oldfd, int newfd) @cname("dup2");
+
 extern fn int test_close(int fd) @cname("close");
 
 extern fn int test_fcntl(int fd, int command, ...) @cname("fcntl");
@@ -1858,7 +1866,6 @@ const int TEST_O_NONBLOCK      = 0x800;
 
 const long TEST_MS     = 1_000_000;
 const long TEST_SECOND = 1_000_000_000;
-
 
 // Helpers
 
@@ -1900,18 +1907,18 @@ fn void assert_fd_flags(int fd) {
 
 fn void test_poll_timeout() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        event::Events events = event::init(alloc, 16);
+        events::Events events = events::init(alloc, 16);
         defer events.free(alloc);
 
-        net::UnixDatagram[2] pair = net::unix_datagram_pair()!!;
+        unix_datagram::UnixDatagram[2] pair = unix_datagram::pair()!!;
 
         defer (void)pair[0].close();
         defer (void)pair[1].close();
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
         Token token = { .id = 1 };
 
@@ -1955,7 +1962,6 @@ fn void test_poll_timeout() @test {
     };
 }
 
-
 // Filesystem Unix sockets
 
 fn void test_unix_filesystem_stream() @test {
@@ -1995,15 +2001,15 @@ fn void test_unix_filesystem_stream() @test {
 
         defer (void)test_unlink(native_path);
 
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        event::Events events = event::init(alloc, 16);
+        events::Events events = events::init(alloc, 16);
         defer events.free(alloc);
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        net::UnixListener listener = net::unix_listen(path)!!;
+        unix_listener::UnixListener listener = unix_listener::bind(path)!!;
 
         defer (void)listener.close();
 
@@ -2017,13 +2023,13 @@ fn void test_unix_filesystem_stream() @test {
 
         registry.register(&listener, listener_token, interest::READABLE)!!;
 
-        net::UnixStream client = net::unix_stream_connect(path)!!;
+        unix_stream::UnixStream client = unix_stream::connect(path)!!;
 
         defer (void)client.close();
 
         assert(wait_readable(&poll, &events, listener_token));
 
-        net::UnixStream server = listener.accept()!!;
+        unix_stream::UnixStream server = listener.accept()!!;
 
         defer (void)server.close();
 
@@ -2111,23 +2117,27 @@ fn void test_unix_filesystem_datagram() @test {
         defer (void)test_unlink(native_server);
         defer (void)test_unlink(native_client);
 
-        net::UnixAddress server_address = net::unix_address((String)server_path[0:server_len])!!;
+        unix_address::UnixAddress server_address = unix_address::from_path(
+            (String)server_path[0:server_len]
+        )!!;
 
-        net::UnixAddress client_address = net::unix_address((String)client_path[0:client_len])!!;
+        unix_address::UnixAddress client_address = unix_address::from_path(
+            (String)client_path[0:client_len]
+        )!!;
 
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        event::Events events = event::init(alloc, 16);
+        events::Events events = events::init(alloc, 16);
         defer events.free(alloc);
 
-        pollx::Registry* registry = poll.registry();
+        poll::Registry* registry = poll.registry();
 
-        net::UnixDatagram server = net::unix_datagram_bind_at(server_address)!!;
+        unix_datagram::UnixDatagram server = unix_datagram::bind_at(server_address)!!;
 
         defer (void)server.close();
 
-        net::UnixDatagram client = net::unix_datagram_bind_at(client_address)!!;
+        unix_datagram::UnixDatagram client = unix_datagram::bind_at(client_address)!!;
 
         defer (void)client.close();
 
@@ -2146,7 +2156,7 @@ fn void test_unix_filesystem_datagram() @test {
         assert(wait_readable(&poll, &events, server_token));
 
         char[128] buffer;
-        net::UnixAddress sender;
+        unix_address::UnixAddress sender;
 
         sz n = server.recv_from(buffer[..], &sender)!!;
 
@@ -2187,11 +2197,10 @@ fn void test_unix_filesystem_datagram() @test {
     };
 }
 
-
 // Borrowed descriptor ownership
 
 fn void test_sourcefd_selector_close() @test {
-    net::UnixStream[2] streams = net::unix_stream_pair()!!;
+    unix_stream::UnixStream[2] streams = unix_stream::pair()!!;
 
     defer (void)streams[0].close();
     defer (void)streams[1].close();
@@ -2199,7 +2208,7 @@ fn void test_sourcefd_selector_close() @test {
     int original_fd = streams[0].fd();
 
     {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
         unix::SourceFd source = {
@@ -2229,7 +2238,7 @@ fn void test_sourcefd_selector_close() @test {
 // Cross-thread waker
 
 struct TestWakeContext {
-    pollx::Waker* waker;
+    waker::Waker* waker;
     long delay;
     fault error;
 }
@@ -2248,15 +2257,15 @@ fn void* test_wake_worker(void* arg) {
 
 fn void test_waker_blocked_poll() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        event::Events events = event::init(alloc, 16);
+        events::Events events = events::init(alloc, 16);
         defer events.free(alloc);
 
         Token token = { .id = 42 };
 
-        pollx::Waker waker = pollx::init(poll.registry(), token)!!;
+        waker::Waker waker = waker::init(poll.registry(), token)!!;
 
         defer (void)waker.close();
 
@@ -2304,7 +2313,6 @@ fn void test_waker_blocked_poll() @test {
     };
 }
 
-
 // EINTR handling
 
 struct TestInterruptContext {
@@ -2329,15 +2337,15 @@ fn void* test_interrupt_worker(void* arg) {
 
 fn void test_poll_interrupted() @test {
     @tracker(; Allocator alloc) {
-        pollx::Poll poll = pollx::poll_init()!!;
+        poll::Poll poll = poll::init()!!;
         defer poll.close();
 
-        event::Events events = event::init(alloc, 16);
+        events::Events events = events::init(alloc, 16);
         defer events.free(alloc);
 
         Token token = { .id = 1 };
 
-        pollx::Waker waker = pollx::init(poll.registry(), token)!!;
+        waker::Waker waker = waker::init(poll.registry(), token)!!;
 
         defer (void)waker.close();
 
@@ -2360,7 +2368,6 @@ fn void test_poll_interrupted() @test {
         //
         // Pollx may either propagate INTERRUPTED or
         // transparently retry the interrupted operation.
-
 
         fault poll_error;
         if (catch err = poll.poll(&events, 500 * TEST_MS)) {

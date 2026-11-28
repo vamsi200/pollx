@@ -1,27 +1,29 @@
 import std::io;
-import pollx::net;
+import pollx::poll;
 import pollx::event;
-import token;
-import interest;
+import pollx::events;
+import pollx::net::udp;
+import pollx::net::address;
+import pollx::token;
+import pollx::interest;
 
 fn void main(String[] args) {
     LibcAllocator allocator;
 
-    Poll poll = pollx::poll_init()!!;
+    Poll poll = poll::init()!!;
     defer poll.close();
 
     Registry* registry = poll.registry();
 
-    event::Events events = event::init(&allocator, 128);
+    Events events = events::init(&allocator, 128);
     defer events.free(&allocator);
 
-    UdpSocket socket = net::udp_bind("127.0.0.1", 8080)!!;
+    UdpSocket socket = udp::bind("127.0.0.1", 8080)!!;
     defer (void)socket.close();
 
     Token token = { .id = 1 };
 
     registry.register(&socket, token, interest::READABLE)!!;
-
     defer (void)registry.deregister(&socket);
 
     char[65536] buffer;
@@ -30,12 +32,15 @@ fn void main(String[] args) {
     io::printn("Listening on 127.0.0.1:8080");
 
     while (true) {
-        poll.poll(&events, -1)!!;
+        if (catch err = poll.poll(&events, -1)) {
+            if (err == io::INTERRUPTED) continue;
+            unreachable("Polling failed");
+        }
 
         for (usz i = 0; i < events.len(); i++) {
-            event::Event ev = events.get(i)!!;
+            Event ev = events.get(i)!!;
 
-            if (ev.token().id != 1) continue;
+            if (ev.token().id != token.id) continue;
             if (!ev.is_readable()) continue;
 
             while (true) {

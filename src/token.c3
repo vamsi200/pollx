@@ -1,5 +1,5 @@
 // Intentionally left simple
-module token;
+module pollx::token;
 
 struct Token {
     usz id;

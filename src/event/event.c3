@@ -1,47 +1,85 @@
 module pollx::event;
 
-import pollx::sys;
+import pollx::sys::raw_event;
+import pollx::token;
 
-faultdef EVENT_INDEX_OUT_OF_BOUNDS;
-
-struct Events {
-    sys::Events inner;
+struct Event {
+    raw_event::RawEvent inner;
 }
 
-fn Events init(Allocator allocator, usz capacity) {
-    return {
-        .inner = sys::events_init(allocator, capacity),
-    };
+<*
+ Return the user-supplied token associated with this readiness event.
+ @return `Token associated with the event.`
+*>
+fn Token Event.token(&self) {
+    return self.inner.token();
 }
 
-fn usz Events.len(&self) {
-    return self.inner.len();
+<*
+ Return whether the event reports read readiness. A nonblocking read may still return
+ WOULD_BLOCK.
+ @return `True when the described condition holds.`
+*>
+fn bool Event.is_readable(&self) {
+    return self.inner.is_readable();
 }
 
-fn bool Events.is_empty(&self) {
-    return self.inner.is_empty();
+<*
+ Return whether the event reports write readiness. A nonblocking write may still return
+ WOULD_BLOCK.
+ @return `True when the described condition holds.`
+*>
+fn bool Event.is_writable(&self) {
+    return self.inner.is_writable();
 }
 
-fn usz Events.capacity(&self) {
-    return self.inner.capacity();
+<*
+ Return whether the backend reported an error condition on the source.
+ @return `True when the described condition holds.`
+*>
+fn bool Event.is_error(&self) {
+    return self.inner.is_error();
 }
 
-fn void Events.clear(&self) {
-    self.inner.clear();
+<*
+ Return whether the event reports closure of the read side. Pending bytes may still need to be
+ drained.
+ @return `True when the described condition holds.`
+*>
+fn bool Event.is_read_closed(&self) {
+    return self.inner.is_read_closed();
 }
 
-fn Event? Events.get(&self, usz index) {
-    sys::Event* ev = self.inner.get(index);
-
-    if (ev == null) {
-        return EVENT_INDEX_OUT_OF_BOUNDS~;
-    }
-
-    return {
-        .inner = *ev,
-    };
+<*
+ Return whether the event reports closure or an error affecting the write side.
+ @return `True when the described condition holds.`
+*>
+fn bool Event.is_write_closed(&self) {
+    return self.inner.is_write_closed();
 }
 
-fn void Events.free(&self, Allocator allocator) {
-    self.inner.free(allocator);
+<*
+ Return whether the event reports priority or urgent-data readiness.
+ @return `True when the described condition holds.`
+*>
+fn bool Event.is_priority(&self) {
+    return self.inner.is_priority();
+}
+
+<*
+ Return whether the event reports asynchronous I/O completion. The Linux epoll backend
+ currently returns false.
+ @return `True when the described condition holds.`
+*>
+fn bool Event.is_aio(&self) {
+    return self.inner.is_aio();
+}
+
+<*
+ Return whether the event reports list I/O completion. The Linux epoll backend currently
+ returns false.
+ @return `True when the described condition holds.`
+*>
+fn bool Event.is_lio(&self) {
+    return self.inner.is_lio();
 }

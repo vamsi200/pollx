@@ -1,118 +1,206 @@
-module pollx::net;
+module pollx::net::unix_datagram;
 
-import pollx;
-import pollx::event;
-import pollx::sys;
+import pollx::poll;
+import pollx::source;
+import pollx::net::socket_source;
+import pollx::sys::socket;
 import std::net;
 import std::net::os;
-import token;
-import interest;
+import pollx::token;
+import pollx::interest;
+import pollx::net::unix_address;
+import pollx::sys::unix_socket;
+import pollx::sys::datagram;
 
 struct UnixDatagram (Source) {
     SocketSource source;
 }
 
-fn UnixDatagram? unix_datagram_init() {
-    NativeSocket sock = sys::unix_socket(os::SOCK_DGRAM)!;
+<*
+ Create an unbound nonblocking Unix datagram socket. The caller owns its descriptor.
+ @return `Owning nonblocking Unix datagram socket or a fault.`
+*>
+fn UnixDatagram? init() {
+    NativeSocket sock = unix_socket::init(os::SOCK_DGRAM)!;
 
-    sys::RawSocket raw = { .sock = sock };
+    sys::socket::RawSocket raw = { .sock = sock };
 
     return {
-        .source = socket_source_init(raw),
+        .source = socket_source::init(raw),
     };
 }
 
-fn UnixDatagram? unix_datagram_bind(String path) {
-    UnixAddress address = unix_address(path)!;
-    return unix_datagram_bind_at(address);
+<*
+ Bind a nonblocking Unix datagram socket to a filesystem path. Unlinking the path is the
+ application responsibility.
+ @param path : `Filesystem socket path.`
+ @return `Owning nonblocking Unix datagram socket or a fault.`
+*>
+fn UnixDatagram? bind(String path) {
+    UnixAddress address = unix_address::from_path(path)!;
+    return bind_at(address);
 }
 
-fn UnixDatagram? unix_datagram_bind_at(UnixAddress address) {
-    NativeSocket sock = sys::unix_socket(os::SOCK_DGRAM)!;
+<*
+ Bind a nonblocking Unix datagram socket to the supplied filesystem or abstract address.
+ Release the descriptor if binding fails.
+ @param address : `Address value or native address buffer used by the operation.`
+ @return `Owning nonblocking Unix datagram socket or a fault.`
+*>
+fn UnixDatagram? bind_at(UnixAddress address) {
+    NativeSocket sock = unix_socket::init(os::SOCK_DGRAM)!;
 
     defer catch (void)sock.close();
 
-    sys::unix_bind(sock, &address.inner)!;
+    unix_socket::bind(sock, &address.inner)!;
 
-    sys::RawSocket raw = { .sock = sock };
+    sys::socket::RawSocket raw = { .sock = sock };
 
     return {
-        .source = socket_source_init(raw),
+        .source = socket_source::init(raw),
     };
 }
 
-fn UnixDatagram[2]? unix_datagram_pair() {
-    NativeSocket[2] sockets = sys::unix_socket_pair(os::SOCK_DGRAM)!;
+<*
+ Create two connected nonblocking Unix datagram endpoints. Each endpoint owns its descriptor
+ and preserves message boundaries.
+ @return `Two connected owning socket endpoints.`
+*>
+fn UnixDatagram[2]? pair() {
+    NativeSocket[2] sockets = unix_socket::pair(os::SOCK_DGRAM)!;
 
     UnixDatagram[2] datagrams;
 
     foreach (i, sock : sockets) {
-        sys::RawSocket raw = { .sock = sock };
-        datagrams[i].source = socket_source_init(raw);
+        sys::socket::RawSocket raw = { .sock = sock };
+        datagrams[i].source = socket_source::init(raw);
     }
 
     return datagrams;
 }
 
+<*
+ Associate this datagram socket with a supplied filesystem or abstract Unix peer address.
+ @param address : `Address value or native address buffer used by the operation.`
+*>
 fn void? UnixDatagram.connect(&self, UnixAddress* address) {
-    return sys::unix_connect(self.source.get().sock, &address.inner);
+    return unix_socket::connect(self.source.get().sock, &address.inner);
 }
 
+<*
+ Send one datagram to the connected peer without blocking. The returned count is the number of
+ bytes sent.
+ @param buffer : `Buffer containing bytes to send or space for received bytes.`
+ @return `Number of bytes sent.`
+*>
 fn sz? UnixDatagram.send(&self, char[] buffer) {
     return self.source.@io(self.source.get().write(buffer));
 }
 
+<*
+ Receive one datagram without blocking. A zero-byte datagram is valid; an empty queue returns
+ WOULD_BLOCK. Excess bytes may be truncated if the buffer is too small.
+ @param buffer : `Buffer containing bytes to send or space for received bytes.`
+ @return `Number of bytes received.`
+*>
 fn sz? UnixDatagram.recv(&self, char[] buffer) {
     return self.source.@io(self.source.get().read(buffer));
 }
 
+<*
+ Send one datagram to the supplied destination address without connecting the socket.
+ @param buffer : `Buffer containing bytes to send or space for received bytes.`
+ @param address : `Address value or native address buffer used by the operation.`
+ @return `Number of bytes sent.`
+*>
 fn sz? UnixDatagram.send_to(&self, char[] buffer, UnixAddress* address) {
     return self.source.@io(
-        sys::udp_send_to(self.source.get().sock, buffer, address.inner.ptr(), address.inner.len)
+        datagram::send_to(self.source.get().sock, buffer, address.inner.ptr(), address.inner.len)
     );
 }
 
+<*
+ Receive one datagram and populate the supplied sender address. A zero-length datagram is
+ valid; an empty queue returns WOULD_BLOCK.
+ @param buffer : `Buffer containing bytes to send or space for received bytes.`
+ @param address : `Address value or native address buffer used by the operation.`
+ @return `Number of bytes received.`
+*>
 fn sz? UnixDatagram.recv_from(&self, char[] buffer, UnixAddress* address) {
-    address.inner.len = (Socklen_t)sys::UnixSockAddr::size;
+    address.inner.len = (Socklen_t)unix_socket::UnixSockAddr::size;
 
     return self.source.@io(
-        sys::udp_recv_from(self.source.get().sock, buffer, address.inner.ptr(), &address.inner.len)
+        datagram::recv_from(self.source.get().sock, buffer, address.inner.ptr(), &address.inner.len)
     );
 }
 
+<*
+ Inspect the next datagram without consuming the data. Return a byte count or a socket fault.
+ @param buffer : `Buffer containing bytes to send or space for received bytes.`
+ @return `Number of bytes inspected.`
+*>
 fn sz? UnixDatagram.peek(&self, char[] buffer) {
     Socket socket = { .sock = self.source.get().sock };
 
     return self.source.@io(socket.peek(buffer));
 }
 
+<*
+ Inspect the next datagram and its sender address without consuming the datagram.
+ @param buffer : `Buffer containing bytes to send or space for received bytes.`
+ @param address : `Address value or native address buffer used by the operation.`
+ @return `Number of bytes inspected.`
+*>
 fn sz? UnixDatagram.peek_from(&self, char[] buffer, UnixAddress* address) {
-    address.inner.len = (Socklen_t)sys::UnixSockAddr::size;
+    address.inner.len = (Socklen_t)unix_socket::UnixSockAddr::size;
 
     return self.source.@io(
-        sys::udp_peek_from(self.source.get().sock, buffer, address.inner.ptr(), &address.inner.len)
+        datagram::peek_from(self.source.get().sock, buffer, address.inner.ptr(), &address.inner.len)
     );
 }
 
+<*
+ Return the local Unix address and its native length.
+ @return `Local socket address.`
+*>
 fn UnixAddress? UnixDatagram.local_address(&self) {
     return {
-        .inner = sys::unix_local_address(self.source.get().sock)!,
+        .inner = unix_socket::local_address(self.source.get().sock)!,
     };
 }
 
+<*
+ Return the connected peer's Unix address and its native length.
+ @return `Peer socket address.`
+*>
 fn UnixAddress? UnixDatagram.peer_address(&self) {
     return {
-        .inner = sys::unix_peer_address(self.source.get().sock)!,
+        .inner = unix_socket::peer_address(self.source.get().sock)!,
     };
 }
 
+<*
+ Return the underlying native descriptor as a borrowed integer.
+ @return `Borrowed native descriptor.`
+*>
 fn int UnixDatagram.fd(&self) => self.source.fd();
 
+<*
+ Close and invalidate the owned socket descriptor and clear its selector association.
+ Closing does not unlink a filesystem socket path.
+*>
 fn void? UnixDatagram.close(&self) {
     defer self.source.selector_id = 0;
     self.source.get().close()!;
 }
 
+<*
+ Register this socket with the registry using token and the requested readiness interests. The
+ socket retains ownership of its descriptor.
+ @param registry : `Registry associated with the target poller.`
+ @param token : `Caller-defined token returned with readiness events.`
+ @param interests : `Readiness interests to register.`
+*>
 fn void? UnixDatagram.register(
     &self,
     Registry* registry,
@@ -120,6 +208,12 @@ fn void? UnixDatagram.register(
     Interest interests
 ) @dynamic => self.source.register(registry, token, interests);
 
+<*
+ Replace this socket's existing registration token or interests in its associated registry.
+ @param registry : `Registry associated with the target poller.`
+ @param token : `Caller-defined token returned with readiness events.`
+ @param interests : `Readiness interests to register.`
+*>
 fn void? UnixDatagram.reregister(
     &self,
     Registry* registry,
@@ -127,6 +221,10 @@ fn void? UnixDatagram.reregister(
     Interest interests
 ) @dynamic => self.source.reregister(registry, token, interests);
 
+<*
+ Remove this socket from its associated registry without closing the socket.
+ @param registry : `Registry associated with the target poller.`
+*>
 fn void? UnixDatagram.deregister(
     &self,
     Registry* registry

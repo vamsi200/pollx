@@ -1,23 +1,24 @@
 import echo;
 import std::io;
-import pollx::net;
+import pollx::poll;
 import pollx::event;
-import token;
-import interest;
+import pollx::events;
+import pollx::net::tcp;
+import pollx::interest;
+import pollx::token;
 
 fn void main(String[] args) {
     LibcAllocator allocator;
 
-    Poll poll = pollx::poll_init()!!;
+    Poll poll = poll::init()!!;
     defer poll.close();
 
     Registry* registry = poll.registry();
 
-    event::Events events = event::init(&allocator, 256);
+    Events events = events::init(&allocator, 256);
     defer events.free(&allocator);
 
-    TcpListener listener = net::tcp_bind("127.0.0.1", 8080)!!;
-
+    TcpListener listener = tcp::bind("127.0.0.1", 8080)!!;
     defer (void)listener.close();
 
     Token listener_token = {
@@ -25,7 +26,6 @@ fn void main(String[] args) {
     };
 
     registry.register(&listener, listener_token, interest::READABLE)!!;
-
     defer (void)registry.deregister(&listener);
 
     Client[] clients = alloc::alloc_array(&allocator, Client, (sz)echo::MAX_CLIENTS);
@@ -43,15 +43,17 @@ fn void main(String[] args) {
     io::printfn("Maximum connections: %d", echo::MAX_CLIENTS);
 
     while (true) {
-        poll.poll(&events, -1)!!;
+        if (catch err = poll.poll(&events, -1)) {
+            if (err == io::INTERRUPTED) continue;
+            unreachable("Polling failed");
+        }
 
         for (usz i = 0; i < events.len(); i++) {
-            event::Event ev = events.get(i)!!;
-            Token token     = ev.token();
+            Event ev    = events.get(i)!!;
+            Token token = ev.token();
 
             if (token.id == echo::LISTENER_TOKEN) {
                 echo::accept_clients(&listener, registry, clients)!!;
-
                 continue;
             }
 
@@ -73,6 +75,7 @@ fn void main(String[] args) {
 
             if (catch err = alive) {
                 io::printfn("Connection error: token=%d error=%s", token.id, err);
+
                 client.close(registry);
                 continue;
             }

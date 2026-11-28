@@ -1,19 +1,31 @@
-module pollx::net;
+module pollx::net::unix_address;
 
-import pollx::sys;
+import pollx::sys::unix_socket;
 
 struct UnixAddress {
-    sys::UnixAddress inner;
+    unix_socket::RawUnixAddress inner;
 }
 
-fn UnixAddress? unix_address(String path) {
+<*
+ Construct a Unix filesystem address without creating a socket. Reject empty paths, embedded
+ NUL bytes and paths exceeding the native limit.
+ @param path : `Filesystem socket path.`
+ @return `Constructed Unix address or an address validation fault.`
+*>
+fn UnixAddress? from_path(String path) {
     return {
-        .inner = sys::unix_address(path)!,
+        .inner = unix_socket::from_path(path)!,
     };
 }
 
-fn UnixAddress? unix_abstract_address(char[] name) {
+<*
+ Construct a Linux abstract Unix address without touching the filesystem. Name bytes,
+ including NUL bytes, contribute to the address identity.
+ @param name : `Abstract address name bytes.`
+ @return `Constructed Unix address or an address validation fault.`
+*>
+fn UnixAddress? from_abstract(char[] name) {
     return {
-        .inner = sys::unix_abstract_address(name)!,
+        .inner = unix_socket::from_abstract(name)!,
     };
 }

@@ -1,8 +1,8 @@
-module pollx::sys;
+module pollx::sys::unix_socket;
 
 import std::net;
 import std::net::os;
-import libc;
+import pollx::sys::socket;
 
 const usz UNIX_PATH_MAX    = 108;
 const usz UNIX_PATH_OFFSET = 2;
@@ -15,16 +15,22 @@ struct UnixSockAddr {
     char[UNIX_PATH_MAX] path;
 }
 
-struct UnixAddress {
+struct RawUnixAddress {
     UnixSockAddr addr;
     Socklen_t len;
 }
 
-fn UnixAddress? unix_address(String path) {
+<*
+ Build a native AF_UNIX filesystem address. Reject empty paths, embedded NUL bytes, and paths
+ longer than 107 bytes; include the terminating NUL in the address length.
+ @param path : `Filesystem socket path.`
+ @return `Native Unix address or socket descriptor, as indicated by the return type.`
+*>
+fn RawUnixAddress? from_path(String path) {
     if (path.len == 0) return UNIX_PATH_EMPTY~;
     if (path.len >= UNIX_PATH_MAX) return UNIX_PATH_TOO_LONG~;
 
-    UnixAddress address;
+    RawUnixAddress address;
     address.addr.family = (ushort)os::AF_UNIX;
 
     foreach (i, ch : path) {
@@ -37,11 +43,17 @@ fn UnixAddress? unix_address(String path) {
     return address;
 }
 
-fn UnixAddress? unix_abstract_address(char[] name) {
+<*
+ Build a Linux abstract AF_UNIX address. Prefix the name with a NUL byte and preserve all name
+ bytes, including embedded NULs. Reject empty or oversized names.
+ @param name : `Abstract address name bytes.`
+ @return `Native Unix address or socket descriptor, as indicated by the return type.`
+*>
+fn RawUnixAddress? from_abstract(char[] name) {
     if (name.len == 0) return UNIX_PATH_EMPTY~;
     if (name.len >= UNIX_PATH_MAX) return UNIX_PATH_TOO_LONG~;
 
-    UnixAddress address;
+    RawUnixAddress address;
     address.addr.family = (ushort)os::AF_UNIX;
 
     foreach (i, ch : name) {
@@ -53,27 +65,54 @@ fn UnixAddress? unix_abstract_address(char[] name) {
     return address;
 }
 
-fn SockAddrPtr UnixAddress.ptr(&self) => (SockAddrPtr)&self.addr;
+<*
+ Borrow a pointer to the native sockaddr_un for system calls.
+ @return `Pointer to the native storage.`
+*>
+fn SockAddrPtr RawUnixAddress.ptr(&self) => (SockAddrPtr)&self.addr;
 
-fn NativeSocket? unix_socket(AISockType type) => socket_init(os::AF_UNIX, type, (AIProtocol)0);
+<*
+ Create a nonblocking, close-on-exec AF_UNIX socket of the requested type.
+ @param type : `Native socket type.`
+ @return `Native Unix address or socket descriptor, as indicated by the return type.`
+*>
+fn NativeSocket? init(AISockType type) => sys::socket::init(os::AF_UNIX, type, (AIProtocol)0);
 
-fn void? unix_bind(
+<*
+ Bind a borrowed Unix socket to the supplied native address without closing the descriptor on
+ failure.
+ @param sock : `Borrowed native socket descriptor.`
+ @param address : `Address value or native address buffer used by the operation.`
+*>
+fn void? bind(
     NativeSocket sock,
-    UnixAddress* address
-) => socket_bind(sock, address.ptr(), address.len);
+    RawUnixAddress* address
+) => sys::socket::bind(sock, address.ptr(), address.len);
 
 
-fn void? unix_connect(NativeSocket sock, UnixAddress* address) {
+<*
+ Attempt to connect a borrowed Unix socket to the supplied native address. Propagate native
+ socket faults.
+ @param sock : `Borrowed native socket descriptor.`
+ @param address : `Address value or native address buffer used by the operation.`
+*>
+fn void? connect(NativeSocket sock, RawUnixAddress* address) {
     if (os::connect(sock, address.ptr(), address.len) == 0) return;
     return os::socket_error()~;
 }
 
-fn NativeSocket[2]? unix_socket_pair(AISockType type) {
+<*
+ Create two connected nonblocking, close-on-exec AF_UNIX sockets. The caller owns both
+ descriptors.
+ @param type : `Native socket type.`
+ @return `Two connected owning socket endpoints.`
+*>
+fn NativeSocket[2]? pair(AISockType type) {
     NativeSocket[2] sockets;
 
     int result = (int)os::socketpair(
         os::AF_UNIX,
-        (AISockType)((int)type | SOCK_NONBLOCK | SOCK_CLOEXEC),
+        (AISockType)((int)type | sys::socket::SOCK_NONBLOCK | sys::socket::SOCK_CLOEXEC),
         (AIProtocol)0,
         &sockets
     );
@@ -83,8 +122,13 @@ fn NativeSocket[2]? unix_socket_pair(AISockType type) {
     return sockets;
 }
 
-fn UnixAddress? unix_local_address(NativeSocket sock) {
-    UnixAddress address;
+<*
+ Retrieve the native local Unix socket address and its actual length.
+ @param sock : `Borrowed native socket descriptor.`
+ @return `Local socket address.`
+*>
+fn RawUnixAddress? local_address(NativeSocket sock) {
+    RawUnixAddress address;
     address.len = (Socklen_t)UnixSockAddr::size;
 
     if (os::getsockname(sock, address.ptr(), &address.len) == -1) return os::socket_error()~;
@@ -92,8 +136,13 @@ fn UnixAddress? unix_local_address(NativeSocket sock) {
     return address;
 }
 
-fn UnixAddress? unix_peer_address(NativeSocket sock) {
-    UnixAddress address;
+<*
+ Retrieve the native connected peer Unix socket address and its actual length.
+ @param sock : `Borrowed native socket descriptor.`
+ @return `Peer socket address.`
+*>
+fn RawUnixAddress? peer_address(NativeSocket sock) {
+    RawUnixAddress address;
     address.len = (Socklen_t)UnixSockAddr::size;
 
     if (os::getpeername(sock, address.ptr(), &address.len) == -1) return os::socket_error()~;

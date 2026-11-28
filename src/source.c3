@@ -1,21 +1,30 @@
-module pollx::event;
+module pollx::source;
 
-import pollx;
-import token;
-import interest;
+import pollx::poll;
+import pollx::token;
+import pollx::interest;
 
 interface Source {
+    <*
+     Register this source with the supplied registry, token and readiness interests.
+    *>
     fn void? register(
         Registry* registry,
         Token token,
         Interest interests
     );
 
+    <*
+     Update an existing source registration with a new token or readiness interests.
+    *>
     fn void? reregister(
         Registry* registry,
         Token token,
         Interest interests
     );
 
+    <*
+     Remove this source from the registry without taking ownership of its descriptor.
+    *>
     fn void? deregister(Registry* registry);
 }

@@ -3,8 +3,9 @@ module echo;
 import std::io;
 import pollx::net;
 import pollx::event;
-import token;
-import interest;
+import pollx::token;
+import pollx::interest;
+import pollx::poll;
 
 const usz MAX_CLIENTS    = 1024;
 const usz BUFFER_SIZE    = 8192;
