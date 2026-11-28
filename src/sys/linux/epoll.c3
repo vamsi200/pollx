@@ -5,6 +5,8 @@ import std::os::linux;
 import token;
 import interest;
 import libc;
+import std::net::os;
+import std::io;
 
 const O_CLOEXEC    = 0x80000;
 const uint EPOLLET = 1u << 31;
@@ -67,6 +69,12 @@ fn void? Selector.select(&self, Events* events, long timeout_ns) {
     int n = linux::epoll_wait(self.poll_fd, (void*)events.ptr(), (int)capacity, timeout);
 
     if (n == -1) {
+        fault err = os::socket_error();
+
+        if (err == io::INTERRUPTED) {
+            return err~;
+        }
+
         return EPOLL_WAIT_FAILED~;
     }
 
