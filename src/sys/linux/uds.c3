@@ -55,13 +55,13 @@ fn UnixAddress? unix_abstract_address(char[] name) {
 
 fn SockAddrPtr UnixAddress.ptr(&self) => (SockAddrPtr)&self.addr;
 
-fn NativeSocket? unix_socket(AISockType type) {
-    return socket_init(os::AF_UNIX, type, (AIProtocol)0);
-}
+fn NativeSocket? unix_socket(AISockType type) => socket_init(os::AF_UNIX, type, (AIProtocol)0);
 
-fn void? unix_bind(NativeSocket sock, UnixAddress* address) {
-    return socket_bind(sock, address.ptr(), address.len);
-}
+fn void? unix_bind(
+    NativeSocket sock,
+    UnixAddress* address
+) => socket_bind(sock, address.ptr(), address.len);
+
 
 fn void? unix_connect(NativeSocket sock, UnixAddress* address) {
     if (os::connect(sock, address.ptr(), address.len) == 0) return;

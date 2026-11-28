@@ -26,6 +26,7 @@ fn Type* IoSource.get(&self) => &self.inner;
 
 fn int IoSource.fd(&self) => self.inner.fd();
 
+// would be useful in future
 macro IoSource.@io(&self, #operation) {
     return #operation;
 }
