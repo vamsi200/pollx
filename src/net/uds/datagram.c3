@@ -2,15 +2,16 @@ module pollx::net::unix_datagram;
 
 import pollx::poll;
 import pollx::source;
-import pollx::net::socket_source;
-import pollx::sys::socket;
+import pollx::net::socket_source @public;
+import pollx::io_source @public;
+import pollx::sys::socket @public;
 import std::net;
 import std::net::os;
 import pollx::token;
 import pollx::interest;
 import pollx::net::unix_address;
-import pollx::sys::unix_socket;
-import pollx::sys::datagram;
+import pollx::sys::unix_socket @public;
+import pollx::sys::datagram @public;
 
 struct UnixDatagram (Source) {
     SocketSource source;
@@ -114,6 +115,10 @@ fn sz? UnixDatagram.recv(&self, char[] buffer) {
  @return `Number of bytes sent.`
 *>
 fn sz? UnixDatagram.send_to(&self, char[] buffer, UnixAddress* address) {
+    if (address.inner.len > (Socklen_t)unix_socket::UnixSockAddr::size) {
+        return unix_address::INVALID_UNIX_ADDRESS_LENGTH~;
+    }
+
     return self.source.@io(
         datagram::send_to(self.source.get().sock, buffer, address.inner.ptr(), address.inner.len)
     );
@@ -127,6 +132,7 @@ fn sz? UnixDatagram.send_to(&self, char[] buffer, UnixAddress* address) {
  @return `Number of bytes received.`
 *>
 fn sz? UnixDatagram.recv_from(&self, char[] buffer, UnixAddress* address) {
+    *address = { };
     address.inner.len = (Socklen_t)unix_socket::UnixSockAddr::size;
 
     return self.source.@io(
@@ -152,6 +158,7 @@ fn sz? UnixDatagram.peek(&self, char[] buffer) {
  @return `Number of bytes inspected.`
 *>
 fn sz? UnixDatagram.peek_from(&self, char[] buffer, UnixAddress* address) {
+    *address = { };
     address.inner.len = (Socklen_t)unix_socket::UnixSockAddr::size;
 
     return self.source.@io(

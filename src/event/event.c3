@@ -1,6 +1,6 @@
 module pollx::event;
 
-import pollx::sys::raw_event;
+import pollx::sys::raw_event @public;
 import pollx::token;
 
 struct Event {

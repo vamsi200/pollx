@@ -1,4 +1,6 @@
-module pollx::sys::selector;
+module pollx::sys::selector @private;
+
+import pollx::poll;
 
 import std::atomic;
 import std::os::linux;
@@ -7,14 +9,11 @@ import std::io;
 import libc;
 import pollx::token;
 import pollx::interest;
-import pollx::sys::raw_event;
-import pollx::sys::raw_events;
+import pollx::sys::raw_event @public;
+import pollx::sys::raw_events @public;
 
 const O_CLOEXEC    = 0x80000;
 const uint EPOLLET = 1u << 31;
-
-faultdef
-    EPOLL_CREATE_FAILED, EPOLL_WAIT_FAILED, INVALID_EVENT_CAPACITY, EPOLL_CTL_FAILED;
 
 usz next_id @private = 1;
 
@@ -31,7 +30,7 @@ fn Selector? init() {
     // create a new epoll instance
     int ep = linux::epoll_create1(O_CLOEXEC);
 
-    if (ep == -1) return EPOLL_CREATE_FAILED~;
+    if (ep == -1) return poll::EPOLL_CREATE_FAILED~;
 
     return {
         .id = atomic::fetch_add(&next_id, (usz)1, RELAXED),
@@ -44,10 +43,11 @@ fn Selector? init() {
  selector.
 *>
 fn void Selector.close(&self) {
-    if (self.poll_fd != -1) {
-        libc::close(self.poll_fd);
-        self.poll_fd = -1;
-    }
+    if (self.poll_fd == -1) return;
+
+    int fd = self.poll_fd;
+    self.poll_fd = -1;
+    libc::close(fd);
 }
 
 <*
@@ -75,7 +75,7 @@ fn void? Selector.select(&self, raw_events::RawEvents* events, long timeout_ns) 
     usz capacity = events.capacity();
 
     if (capacity == 0 || capacity > (usz)int::max) {
-        return INVALID_EVENT_CAPACITY~;
+        return poll::INVALID_EVENT_CAPACITY~;
     }
 
     int n = linux::epoll_wait(
@@ -92,7 +92,7 @@ fn void? Selector.select(&self, raw_events::RawEvents* events, long timeout_ns) 
             return err~;
         }
 
-        return EPOLL_WAIT_FAILED~;
+        return poll::EPOLL_WAIT_FAILED~;
     }
 
     events.set_len((usz)n);
@@ -126,7 +126,7 @@ fn void? Selector.register(&self, int fd, Token token, Interest interests) {
     };
 
     if (linux::epoll_ctl(self.poll_fd, linux::EPOLL_CTL_ADD, fd, (void*)&ev) == -1) {
-        return EPOLL_CTL_FAILED~;
+        return poll::EPOLL_CTL_FAILED~;
     }
 }
 
@@ -143,7 +143,7 @@ fn void? Selector.reregister(&self, int fd, Token token, Interest interests) {
     };
 
     if (linux::epoll_ctl(self.poll_fd, linux::EPOLL_CTL_MOD, fd, (void*)&ev) == -1) {
-        return EPOLL_CTL_FAILED~;
+        return poll::EPOLL_CTL_FAILED~;
     }
 }
 
@@ -153,6 +153,6 @@ fn void? Selector.reregister(&self, int fd, Token token, Interest interests) {
 *>
 fn void? Selector.deregister(&self, int fd) {
     if (linux::epoll_ctl(self.poll_fd, linux::EPOLL_CTL_DEL, fd, null) == -1) {
-        return EPOLL_CTL_FAILED~;
+        return poll::EPOLL_CTL_FAILED~;
     }
 }

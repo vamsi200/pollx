@@ -8,12 +8,12 @@ const Interest AIO      = (Interest)0b00000100;
 const Interest LIO      = (Interest)0b00001000;
 const Interest PRIORITY = (Interest)0b00010000;
 
-struct FlagName {
+struct FlagName @private {
     Interest flag;
     String name;
 }
 
-const FlagName[] FLAGS = {
+const FlagName[] FLAGS @private = {
     { READABLE, "READABLE" },
     { WRITABLE, "WRITABLE" },
     { AIO, "AIO" },

@@ -1,6 +1,7 @@
 module pollx::unix;
 
 import pollx::poll;
+import pollx::sys::selector @public;
 import pollx::source;
 import pollx::token;
 import pollx::interest;

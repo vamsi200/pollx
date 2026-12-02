@@ -1,6 +1,6 @@
-module pollx::sys::raw_events;
+module pollx::sys::raw_events @private;
 
-import pollx::sys::raw_event;
+import pollx::sys::raw_event @public;
 
 struct RawEvents {
     raw_event::RawEvent[] events;
@@ -71,7 +71,7 @@ fn void RawEvents.set_len(&self, usz count) {
  @param allocator : `The same allocator used to allocate the native event storage.`
 *>
 fn void RawEvents.free(&self, Allocator allocator) {
-    mem::alloc::free(allocator, self.events);
+    if (self.events.ptr != null) mem::alloc::free(allocator, self.events);
     self.events = { };
     self.count = 0;
 }
@@ -84,6 +84,9 @@ fn void RawEvents.free(&self, Allocator allocator) {
  @return `Allocated native event storage.`
 *>
 fn RawEvents init(Allocator allocator, usz capacity) {
+    assert(capacity <= (usz)int::max, "Event capacity exceeds native limit");
+    if (capacity == 0) return {};
+
     return {
         .events = alloc::alloc_array(allocator, raw_event::RawEvent, (sz)capacity),
         .count = 0,

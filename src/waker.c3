@@ -1,8 +1,10 @@
 module pollx::waker;
 
 import pollx::poll;
-import pollx::sys::raw_waker;
+import pollx::sys::raw_waker @public;
 import pollx::token;
+
+faultdef WAKER_CREATE_FAILED, WAKER_WRITE_FAILED, WAKER_READ_FAILED;
 
 struct Waker {
     raw_waker::RawWaker inner;

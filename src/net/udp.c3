@@ -2,17 +2,20 @@ module pollx::net::udp;
 
 import pollx::poll;
 import pollx::source;
-import pollx::net::socket_source;
-import pollx::sys::socket;
+import pollx::net::socket_source @public;
+import pollx::io_source @public;
+import pollx::sys::socket @public;
 import std::net;
 import std::net::os;
 import pollx::token;
 import pollx::interest;
-import pollx::sys::datagram;
+import pollx::sys::datagram @public;
 
 struct UdpSocket (Source) {
     SocketSource source;
 }
+
+faultdef INVALID_DATAGRAM_ADDRESS_LENGTH;
 
 struct DatagramAddress {
     ulong[16] storage;
@@ -119,6 +122,10 @@ fn sz? UdpSocket.recv(&self, char[] buffer) {
  @return `Number of bytes sent.`
 *>
 fn sz? UdpSocket.send_to(&self, char[] buffer, DatagramAddress* address) {
+    if (address.len == 0 || address.len > (Socklen_t)ulong[16]::size) {
+        return INVALID_DATAGRAM_ADDRESS_LENGTH~;
+    }
+
     return self.source.@io(
         datagram::send_to(self.source.get().sock, buffer, address.ptr(), address.len)
     );
@@ -144,7 +151,8 @@ fn sz? UdpSocket.send_to_addrinfo(&self, char[] buffer, AddrInfo* ai) {
  @return `Number of bytes received.`
 *>
 fn sz? UdpSocket.recv_from(&self, char[] buffer, DatagramAddress* address) {
-    address.len = (Socklen_t)address.storage.len;
+    *address = { };
+    address.len = (Socklen_t)(address.storage.len * ulong::size);
 
     return self.source.@io(
         datagram::recv_from(self.source.get().sock, buffer, address.ptr(), &address.len)
@@ -171,7 +179,8 @@ fn sz? UdpSocket.peek(&self, char[] buffer) {
  @return `Number of bytes inspected.`
 *>
 fn sz? UdpSocket.peek_from(&self, char[] buffer, DatagramAddress* address) {
-    address.len = (Socklen_t)address.storage.len;
+    *address = { };
+    address.len = (Socklen_t)(address.storage.len * ulong::size);
 
     return self.source.@io(
         datagram::peek_from(self.source.get().sock, buffer, address.ptr(), &address.len)
@@ -282,7 +291,7 @@ fn int UdpSocket.fd(&self) => self.source.fd();
 
 <*
  Close and invalidate the owned socket descriptor and clear its selector association.
- *>
+*>
 fn void? UdpSocket.close(&self) {
     defer self.source.selector_id = 0;
     self.source.get().close()!;

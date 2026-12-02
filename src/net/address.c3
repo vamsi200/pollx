@@ -30,11 +30,7 @@ fn SocketAddress? ipv4(String address, ushort port) {
  @param scope_id : `IPv6 interface scope identifier.`
  @return `Parsed IP socket address or a parsing fault.`
 *>
-fn SocketAddress? ipv6(
-    String address,
-    ushort port,
-    uint scope_id = 0
-) {
+fn SocketAddress? ipv6(String address, ushort port, uint scope_id = 0) {
     return {
         .address = std::net::ipv6_from_str(address)!,
         .port = port,

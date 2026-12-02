@@ -2,9 +2,11 @@ module pollx::poll;
 
 import pollx::events;
 import pollx::source;
-import pollx::sys::selector;
+import pollx::sys::selector @public;
 import pollx::token;
 import pollx::interest;
+
+faultdef EPOLL_CREATE_FAILED, EPOLL_WAIT_FAILED, INVALID_EVENT_CAPACITY, EPOLL_CTL_FAILED;
 
 struct Poll {
     Registry reg;

@@ -1,4 +1,4 @@
-module pollx::sys::socket;
+module pollx::sys::socket @private;
 
 import std::net;
 import std::net::os;

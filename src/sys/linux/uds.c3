@@ -1,14 +1,13 @@
-module pollx::sys::unix_socket;
+module pollx::sys::unix_socket @private;
+
+import pollx::net::unix_address;
 
 import std::net;
 import std::net::os;
-import pollx::sys::socket;
+import pollx::sys::socket @public;
 
 const usz UNIX_PATH_MAX    = 108;
 const usz UNIX_PATH_OFFSET = 2;
-
-faultdef
-    UNIX_PATH_TOO_LONG, UNIX_PATH_EMPTY, UNIX_PATH_INVALID;
 
 struct UnixSockAddr {
     ushort family;
@@ -27,14 +26,14 @@ struct RawUnixAddress {
  @return `Native Unix address or socket descriptor, as indicated by the return type.`
 *>
 fn RawUnixAddress? from_path(String path) {
-    if (path.len == 0) return UNIX_PATH_EMPTY~;
-    if (path.len >= UNIX_PATH_MAX) return UNIX_PATH_TOO_LONG~;
+    if (path.len == 0) return unix_address::UNIX_PATH_EMPTY~;
+    if (path.len >= UNIX_PATH_MAX) return unix_address::UNIX_PATH_TOO_LONG~;
 
     RawUnixAddress address;
     address.addr.family = (ushort)os::AF_UNIX;
 
     foreach (i, ch : path) {
-        if (ch == 0) return UNIX_PATH_INVALID~;
+        if (ch == 0) return unix_address::UNIX_PATH_INVALID~;
         address.addr.path[i] = ch;
     }
 
@@ -50,8 +49,8 @@ fn RawUnixAddress? from_path(String path) {
  @return `Native Unix address or socket descriptor, as indicated by the return type.`
 *>
 fn RawUnixAddress? from_abstract(char[] name) {
-    if (name.len == 0) return UNIX_PATH_EMPTY~;
-    if (name.len >= UNIX_PATH_MAX) return UNIX_PATH_TOO_LONG~;
+    if (name.len == 0) return unix_address::UNIX_PATH_EMPTY~;
+    if (name.len >= UNIX_PATH_MAX) return unix_address::UNIX_PATH_TOO_LONG~;
 
     RawUnixAddress address;
     address.addr.family = (ushort)os::AF_UNIX;
@@ -87,8 +86,10 @@ fn NativeSocket? init(AISockType type) => sys::socket::init(os::AF_UNIX, type, (
 fn void? bind(
     NativeSocket sock,
     RawUnixAddress* address
-) => sys::socket::bind(sock, address.ptr(), address.len);
-
+) {
+    if (address.len > (Socklen_t)UnixSockAddr::size) return unix_address::INVALID_UNIX_ADDRESS_LENGTH~;
+    return sys::socket::bind(sock, address.ptr(), address.len);
+}
 
 <*
  Attempt to connect a borrowed Unix socket to the supplied native address. Propagate native
@@ -97,6 +98,7 @@ fn void? bind(
  @param address : `Address value or native address buffer used by the operation.`
 *>
 fn void? connect(NativeSocket sock, RawUnixAddress* address) {
+    if (address.len > (Socklen_t)UnixSockAddr::size) return unix_address::INVALID_UNIX_ADDRESS_LENGTH~;
     if (os::connect(sock, address.ptr(), address.len) == 0) return;
     return os::socket_error()~;
 }

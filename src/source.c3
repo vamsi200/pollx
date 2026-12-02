@@ -4,6 +4,8 @@ import pollx::poll;
 import pollx::token;
 import pollx::interest;
 
+faultdef SOURCE_ALREADY_REGISTERED, SOURCE_NOT_REGISTERED, SOURCE_DIFFERENT_REGISTRY;
+
 interface Source {
     <*
      Register this source with the supplied registry, token and readiness interests.

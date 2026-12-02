@@ -1,12 +1,12 @@
-module pollx::io_source <Type>;
+module pollx::io_source <Type> @private;
+
+import pollx::source;
 
 import pollx::poll;
-import pollx::sys;
+import pollx::sys::selector @public;
+import pollx::sys @public;
 import pollx::token;
 import pollx::interest;
-
-faultdef
-    SOURCE_ALREADY_REGISTERED, SOURCE_NOT_REGISTERED, SOURCE_DIFFERENT_REGISTRY;
 
 struct IoSource {
     sys::IoSourceState state;
@@ -56,7 +56,7 @@ macro IoSource.@io(&self, #operation) {
  @param interests : `Readiness interests to register.`
 *>
 fn void? IoSource.register(&self, Registry* registry, Token token, Interest interests) {
-    if (self.selector_id != 0) return SOURCE_ALREADY_REGISTERED~;
+    if (self.selector_id != 0) return source::SOURCE_ALREADY_REGISTERED~;
 
     self.state.register(registry, token, interests, self.fd())!;
     self.selector_id = registry.selector.id;
@@ -69,7 +69,7 @@ fn void? IoSource.register(&self, Registry* registry, Token token, Interest inte
  @param interests : `Readiness interests to register.`
 *>
 fn void? IoSource.reregister(&self, Registry* registry, Token token, Interest interests) {
-    self.check_association(registry)!;
+    check_association(self, registry)!;
     self.state.reregister(registry, token, interests, self.fd())!;
 }
 
@@ -78,7 +78,7 @@ fn void? IoSource.reregister(&self, Registry* registry, Token token, Interest in
  @param registry : `Registry associated with the target poller.`
 *>
 fn void? IoSource.deregister(&self, Registry* registry) {
-    self.check_association(registry)!;
+    check_association(self, registry)!;
     self.state.deregister(registry, self.fd())!;
     self.selector_id = 0;
 }
@@ -88,7 +88,7 @@ fn void? IoSource.deregister(&self, Registry* registry) {
  mismatched association.
  @param registry : `Registry associated with the target poller.`
 *>
-fn void? IoSource.check_association(&self, Registry* registry) {
-    if (self.selector_id == 0) return SOURCE_NOT_REGISTERED~;
-    if (self.selector_id != registry.selector.id) return SOURCE_DIFFERENT_REGISTRY~;
+fn void? check_association(IoSource* self, Registry* registry) @private {
+    if (self.selector_id == 0) return source::SOURCE_NOT_REGISTERED~;
+    if (self.selector_id != registry.selector.id) return source::SOURCE_DIFFERENT_REGISTRY~;
 }

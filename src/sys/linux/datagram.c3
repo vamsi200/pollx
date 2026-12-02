@@ -1,8 +1,8 @@
-module pollx::sys::datagram;
+module pollx::sys::datagram @private;
 
 import std::net;
 import std::net::os;
-import pollx::sys::socket;
+import pollx::sys::socket @public;
 
 <*
  Native sendto binding for a datagram and its destination address.

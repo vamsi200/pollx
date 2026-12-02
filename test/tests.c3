@@ -12,8 +12,8 @@ import pollx::net;
 import pollx::unix;
 import pollx::token;
 import pollx::interest;
-import pollx::sys::raw_event;
-import pollx::sys::unix_socket;
+import pollx::sys::raw_event @public;
+import pollx::sys::unix_socket @public;
 
 const long TEST_TIMEOUT  = 1_000_000_000;
 const long SHORT_TIMEOUT = 10_000_000;
@@ -553,6 +553,14 @@ fn void check_udp_round_trip(String host, AIFamily family, Socklen_t address_len
 
         assert(would_block);
 
+        AddrInfo* client_ai = std::net::addrinfo(
+            host,
+            client.local_port()!!,
+            family,
+            os::SOCK_DGRAM
+        )!!;
+        defer os::freeaddrinfo(client_ai);
+
         // Verify message boundaries.
         assert(client.send("first")!! == 5);
         assert(client.send("second")!! == 6);
@@ -563,6 +571,12 @@ fn void check_udp_round_trip(String host, AIFamily family, Socklen_t address_len
 
         assert_bytes(buffer[0:(usz)n], "first");
         assert(sender.len == address_len);
+        assert(client_ai.ai_addrlen == address_len);
+        usz address_bytes = family == os::AF_INET6 ? 28 : 8;
+        assert_bytes(
+            ((char*)&sender.storage)[0:address_bytes],
+            ((char*)client_ai.ai_addr)[0:address_bytes]
+        );
 
         n = udp_recv_wait(&poll, &events, &server, server_token, buffer[..], &sender);
 
@@ -606,6 +620,11 @@ fn void check_udp_round_trip(String host, AIFamily family, Socklen_t address_len
 
         assert_bytes(buffer[0:(usz)n], "again");
         assert(sender.len == address_len);
+
+        sender.len = (Socklen_t)(ulong[16]::size + 1);
+        fault send_error;
+        if (catch err = server.send_to("invalid", &sender)) send_error = err;
+        assert(send_error == udp::INVALID_DATAGRAM_ADDRESS_LENGTH);
     };
 }
 
@@ -1546,6 +1565,7 @@ fn void test_close_registered_source() @test {
         // Run serially: dup2 deliberately reuses a process-local FD.
         int reused_fd = -1;
         if (replacement[0].fd() != old_fd && replacement[1].fd() != old_fd) {
+            assert(test_fcntl(old_fd, TEST_F_GETFD) == -1);
             reused_fd = test_dup2(replacement[0].fd(), old_fd);
             assert(reused_fd == old_fd);
         }
@@ -1744,6 +1764,11 @@ fn void test_unix_abstract_address_identity() @test {
 
         assert(sender.inner.len == first_address.inner.len);
 
+        sender.inner.len = (Socklen_t)(unix_socket::UnixSockAddr::size + 1);
+        fault send_error;
+        if (catch err = second.send_to("invalid", &sender)) send_error = err;
+        assert(send_error == unix_address::INVALID_UNIX_ADDRESS_LENGTH);
+
         assert(second.send_to("again", &first_address)!! == 5);
         assert(wait_readable(&poll, &events, first_token));
         n = first.recv_from(buffer[..], &sender)!!;
@@ -1930,8 +1955,25 @@ fn void test_poll_timeout() @test {
         assert(events.capacity() == 16);
         assert(events.len() == 0);
 
-        poll.poll(&events, SHORT_TIMEOUT)!!;
-        assert(events.len() == 0);
+        long[4] timeouts = { 100_000, 999_999, 1_500_000, SHORT_TIMEOUT };
+        foreach (timeout : timeouts) {
+            long start = monotonic_ns();
+            poll.poll(&events, timeout)!!;
+            assert(monotonic_ns() - start >= timeout);
+            assert(events.len() == 0);
+        }
+
+        events::Events empty = events::init(alloc, 0);
+        defer empty.free(alloc);
+
+        fault poll_error;
+        if (catch err = poll.poll(&empty, 0)) poll_error = err;
+        assert(poll_error == poll::INVALID_EVENT_CAPACITY);
+        assert(empty.len() == 0);
+
+        fault index_error;
+        if (catch err = events.get(0)) index_error = err;
+        assert(index_error == events::EVENT_INDEX_OUT_OF_BOUNDS);
 
         // Zero timeout with no ready sources.
 
@@ -1949,6 +1991,10 @@ fn void test_poll_timeout() @test {
         poll.poll(&events, 0)!!;
 
         assert(has_readable(&events, token));
+        assert(events.len() == 1);
+        fault second_index_error;
+        if (catch err = events.get(1)) second_index_error = err;
+        assert(second_index_error == events::EVENT_INDEX_OUT_OF_BOUNDS);
 
         char[16] buffer;
 
@@ -1957,8 +2003,13 @@ fn void test_poll_timeout() @test {
         assert_bytes(buffer[0:(usz)n], "ready");
 
         poll.poll(&events, 0)!!;
-
         assert(events.len() == 0);
+
+        assert(pair[1].send("large")!! == 5);
+        poll.poll(&events, long::max)!!;
+        assert(has_readable(&events, token));
+        n = pair[0].recv(buffer[..])!!;
+        assert_bytes(buffer[0:(usz)n], "large");
     };
 }
 
@@ -2364,11 +2415,6 @@ fn void test_poll_interrupted() @test {
 
         assert(test_pthread_create(&worker, null, &test_interrupt_worker, &context) == 0);
 
-        // epoll_wait may return EINTR.
-        //
-        // Pollx may either propagate INTERRUPTED or
-        // transparently retry the interrupted operation.
-
         fault poll_error;
         if (catch err = poll.poll(&events, 500 * TEST_MS)) {
             poll_error = err;
@@ -2376,7 +2422,7 @@ fn void test_poll_interrupted() @test {
 
         assert(test_pthread_join(worker, null) == 0);
         assert(context.result == 0);
-        assert(!poll_error || poll_error == io::INTERRUPTED);
+        assert(poll_error == io::INTERRUPTED);
 
         assert(events.len() == 0);
 

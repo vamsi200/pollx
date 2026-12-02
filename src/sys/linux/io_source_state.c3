@@ -1,6 +1,7 @@
-module pollx::sys;
+module pollx::sys @private;
 
 import pollx::poll;
+import pollx::sys::selector @public;
 import pollx::token;
 import pollx::interest;
 

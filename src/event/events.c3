@@ -1,8 +1,8 @@
 module pollx::events;
 
 import pollx::event;
-import pollx::sys::raw_event;
-import pollx::sys::raw_events;
+import pollx::sys::raw_event @public;
+import pollx::sys::raw_events @public;
 
 faultdef EVENT_INDEX_OUT_OF_BOUNDS;
 

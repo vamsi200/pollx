@@ -1,9 +1,9 @@
-module pollx::net::socket_source;
+module pollx::net::socket_source @private;
 
-import pollx::io_source;
-import pollx::sys::socket;
+import pollx::io_source @public;
+import pollx::sys::socket @public;
 
-alias SocketSource = IoSource {sys::socket::RawSocket};
+alias SocketSource = IoSource{sys::socket::RawSocket};
 
 <*
  Wrap an owning native socket in a SocketSource with no selector association. Ownership of the

@@ -2,8 +2,9 @@ module pollx::net::tcp;
 
 import pollx::poll;
 import pollx::source;
-import pollx::net::socket_source;
-import pollx::sys::socket;
+import pollx::net::socket_source @public;
+import pollx::io_source @public;
+import pollx::sys::socket @public;
 import std::net;
 import std::net::os;
 import pollx::token;
@@ -21,17 +22,8 @@ struct TcpListener (Source) {
  @param backlog : `Requested maximum pending connection backlog.`
  @return `Owning nonblocking TCP socket or a fault.`
 *>
-fn TcpListener? bind(
-    String host,
-    int port,
-    int backlog = 128
-) {
-    AddrInfo* ai = std::net::addrinfo(
-        host,
-        port,
-        os::AF_UNSPEC,
-        os::SOCK_STREAM
-    )!;
+fn TcpListener? bind(String host, int port, int backlog = 128) {
+    AddrInfo* ai = std::net::addrinfo(host, port, os::AF_UNSPEC, os::SOCK_STREAM)!;
 
     defer os::freeaddrinfo(ai);
 
@@ -69,15 +61,8 @@ fn TcpListener? bind_to(AddrInfo* ai, int backlog = 128) {
  @param backlog : `Requested maximum pending connection backlog.`
  @return `Owning nonblocking TCP socket or a fault.`
 *>
-fn TcpListener? bind_candidate(
-    AddrInfo* ai,
-    int backlog
-) @private {
-    NativeSocket sock = sys::socket::init(
-        ai.ai_family,
-        ai.ai_socktype,
-        ai.ai_protocol
-    )!;
+fn TcpListener? bind_candidate(AddrInfo* ai, int backlog) @private {
+    NativeSocket sock = sys::socket::init(ai.ai_family, ai.ai_socktype, ai.ai_protocol)!;
 
     defer catch (void)sock.close();
 
@@ -100,11 +85,7 @@ fn TcpListener? bind_candidate(
  @return `Newly accepted socket or a fault.`
 *>
 fn TcpStream? TcpListener.accept(&self) {
-    NativeSocket sock = sys::socket::accept(
-        self.source.get().sock,
-        (SockAddrPtr)null,
-        null
-    )!;
+    NativeSocket sock = sys::socket::accept(self.source.get().sock, (SockAddrPtr)null, null)!;
 
     sys::socket::RawSocket raw = { .sock = sock };
 

@@ -2,15 +2,16 @@ module pollx::net::unix_listener;
 
 import pollx::poll;
 import pollx::source;
-import pollx::net::socket_source;
-import pollx::sys::socket;
+import pollx::net::socket_source @public;
+import pollx::io_source @public;
+import pollx::sys::socket @public;
 import std::net;
 import std::net::os;
 import pollx::token;
 import pollx::interest;
 import pollx::net::unix_address;
 import pollx::net::unix_stream;
-import pollx::sys::unix_socket;
+import pollx::sys::unix_socket @public;
 
 struct UnixListener (Source) {
     SocketSource source;

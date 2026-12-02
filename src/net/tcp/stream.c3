@@ -2,8 +2,9 @@ module pollx::net::tcp;
 
 import pollx::poll;
 import pollx::source;
-import pollx::net::socket_source;
-import pollx::sys::socket;
+import pollx::net::socket_source @public;
+import pollx::io_source @public;
+import pollx::sys::socket @public;
 import std::net;
 import std::net::os;
 import pollx::token;
@@ -21,12 +22,7 @@ struct TcpStream (Source) {
  @return `Owning nonblocking TCP socket or a fault.`
 *>
 fn TcpStream? connect(String host, int port) {
-    AddrInfo* ai = std::net::addrinfo(
-        host,
-        port,
-        os::AF_UNSPEC,
-        os::SOCK_STREAM
-    )!;
+    AddrInfo* ai = std::net::addrinfo(host, port, os::AF_UNSPEC, os::SOCK_STREAM)!;
 
     defer os::freeaddrinfo(ai);
 
@@ -64,19 +60,11 @@ fn TcpStream? connect_to(AddrInfo* ai) {
  @return `Owning nonblocking TCP socket or a fault.`
 *>
 fn TcpStream? connect_candidate(AddrInfo* ai) @private {
-    NativeSocket sock = sys::socket::init(
-        ai.ai_family,
-        ai.ai_socktype,
-        ai.ai_protocol
-    )!;
+    NativeSocket sock = sys::socket::init(ai.ai_family, ai.ai_socktype, ai.ai_protocol)!;
 
     defer catch (void)sock.close();
 
-    sys::socket::connect(
-        sock,
-        ai.ai_addr,
-        ai.ai_addrlen
-    )!;
+    sys::socket::connect(sock, ai.ai_addr, ai.ai_addrlen)!;
 
     sys::socket::RawSocket raw = { .sock = sock };
 
@@ -92,9 +80,7 @@ fn TcpStream? connect_candidate(AddrInfo* ai) @private {
  @return `Number of bytes read.`
 *>
 fn sz? TcpStream.read(&self, char[] buffer) {
-    return self.source.@io(
-        self.source.get().read(buffer)
-    );
+    return self.source.@io(self.source.get().read(buffer));
 }
 
 <*
@@ -104,9 +90,7 @@ fn sz? TcpStream.read(&self, char[] buffer) {
  @return `Number of bytes written.`
 *>
 fn sz? TcpStream.write(&self, char[] buffer) {
-    return self.source.@io(
-        self.source.get().write(buffer)
-    );
+    return self.source.@io(self.source.get().write(buffer));
 }
 
 <*
@@ -125,10 +109,7 @@ fn sz? TcpStream.peek(&self, char[] buffer) {
  Shut down the selected direction of the connected stream without closing the descriptor.
  @param how : `Stream direction to shut down.`
 *>
-fn void? TcpStream.shutdown(
-    &self,
-    SocketShutdownHow how
-) {
+fn void? TcpStream.shutdown(&self, SocketShutdownHow how) {
     Socket socket = { .sock = self.source.get().sock };
     return socket.shutdown(how);
 }
@@ -138,9 +119,7 @@ fn void? TcpStream.shutdown(
  failure.
 *>
 fn void? TcpStream.check_connection(&self) {
-    return sys::socket::check_connection(
-        self.source.get().sock
-    );
+    return sys::socket::check_connection(self.source.get().sock);
 }
 
 <*

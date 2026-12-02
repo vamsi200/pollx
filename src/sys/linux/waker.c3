@@ -1,15 +1,16 @@
-module pollx::sys::raw_waker;
+module pollx::sys::raw_waker @private;
+
+import pollx::waker;
 
 import libc;
-import pollx::sys::selector;
+import std::io;
+import std::net::os;
+import pollx::sys::selector @public;
 import pollx::token;
 import pollx::interest;
 
 const int EFD_CLOEXEC  = 0x80000;
 const int EFD_NONBLOCK = 0x800;
-
-faultdef
-    WAKER_CREATE_FAILED, WAKER_WRITE_FAILED, WAKER_READ_FAILED;
 
 <*
  Native Linux eventfd binding for creating a kernel-maintained counter descriptor.
@@ -31,7 +32,7 @@ fn RawWaker? init(selector::Selector* selector, Token token) {
     int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 
     if (fd == -1) {
-        return WAKER_CREATE_FAILED~;
+        return waker::WAKER_CREATE_FAILED~;
     }
 
     defer catch libc::close(fd);
@@ -58,19 +59,19 @@ fn void? RawWaker.wake(&self) {
         }
 
         if (n == -1) {
-            int err = libc::errno();
+            fault err = os::socket_error();
 
-            if (err == 4) {
+            if (err == io::INTERRUPTED) {
                 continue;
             }
 
-            if (err == 11) {
+            if (err == io::WOULD_BLOCK) {
                 self.reset()!;
                 continue;
             }
         }
 
-        return WAKER_WRITE_FAILED~;
+        return waker::WAKER_WRITE_FAILED~;
     }
 }
 
@@ -89,18 +90,18 @@ fn void? RawWaker.reset(&self) {
         }
 
         if (n == -1) {
-            int err = libc::errno();
+            fault err = os::socket_error();
 
-            if (err == 4) {
+            if (err == io::INTERRUPTED) {
                 continue;
             }
 
-            if (err == 11) {
+            if (err == io::WOULD_BLOCK) {
                 return;
             }
         }
 
-        return WAKER_READ_FAILED~;
+        return waker::WAKER_READ_FAILED~;
     }
 }
 
@@ -108,8 +109,9 @@ fn void? RawWaker.reset(&self) {
  Close and invalidate the eventfd descriptor. Do not race close with a concurrent wake.
 *>
 fn void RawWaker.close(&self) {
-    if (self.fd != -1) {
-        libc::close(self.fd);
-        self.fd = -1;
-    }
+    if (self.fd == -1) return;
+
+    int fd = self.fd;
+    self.fd = -1;
+    libc::close(fd);
 }

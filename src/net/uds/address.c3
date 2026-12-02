@@ -1,6 +1,8 @@
 module pollx::net::unix_address;
 
-import pollx::sys::unix_socket;
+import pollx::sys::unix_socket @public;
+
+faultdef UNIX_PATH_TOO_LONG, UNIX_PATH_EMPTY, UNIX_PATH_INVALID, INVALID_UNIX_ADDRESS_LENGTH;
 
 struct UnixAddress {
     unix_socket::RawUnixAddress inner;

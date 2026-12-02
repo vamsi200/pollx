@@ -1,4 +1,4 @@
-module pollx::sys::raw_event;
+module pollx::sys::raw_event @private;
 
 import std::os::linux;
 import pollx::token;
