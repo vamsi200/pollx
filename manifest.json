@@ -1,0 +1,11 @@
+{
+  "provides": "pollx",
+  "sources": [
+    "src/**"
+  ],
+  "targets": {
+    "linux-x86": {},
+    "linux-x64": {},
+    "linux-aarch64": {}
+  }
+}

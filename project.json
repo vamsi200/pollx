@@ -40,8 +40,19 @@
       "sources": [
         "examples/uds/**"
       ]
+    },
+    "waker": {
+      "type": "executable",
+      "sources": [
+        "examples/waker/**"
+      ]
+    },
+    "sourcefd": {
+      "type": "executable",
+      "sources": [
+        "examples/sourcefd/**"
+      ]
     }
   },
-  "cpu": "generic",
   "opt": "O0"
 }
